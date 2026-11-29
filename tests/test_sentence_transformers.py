@@ -126,3 +126,17 @@ def test_real_models_match_paraphrases() -> None:
         ]
     )
     assert pipeline.retrieve("my automobile won't turn on", k=1)[0].chunk.document_id == "car.md"
+
+
+def test_cross_encoder_maps_logits_to_probabilities_by_default() -> None:
+    results = [_result("a", "x", 1.0), _result("b", "y", 0.5), _result("c", "z", 0.1)]
+    normalized = CrossEncoderReranker(model=_FakeCrossEncoder([-11.3, 0.0, 800.0])).rerank(
+        "q", results
+    )
+    assert [item.chunk.id for item in normalized] == ["c", "b", "a"]
+    assert normalized[0].score == pytest.approx(1.0)
+    assert normalized[1].score == pytest.approx(0.5)
+    assert 0.0 < normalized[2].score < 1e-4
+
+    raw = CrossEncoderReranker(model=_FakeCrossEncoder([-11.3, 0.0, 800.0]), normalize=False)
+    assert [item.score for item in raw.rerank("q", results)] == [800.0, 0.0, -11.3]

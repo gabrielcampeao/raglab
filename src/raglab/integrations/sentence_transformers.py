@@ -34,6 +34,13 @@ def _as_floats(row: Any) -> list[float]:
     return values
 
 
+def _sigmoid(value: float) -> float:
+    if value >= 0:
+        return 1.0 / (1.0 + math.exp(-value))
+    exponential = math.exp(value)
+    return exponential / (1.0 + exponential)
+
+
 class SentenceTransformerEmbedder(Embedder):
     """Embed text locally with a sentence-transformers model.
 
@@ -104,6 +111,9 @@ class CrossEncoderReranker(Reranker):
         batch_size: Pairs scored per forward pass.
         device: ``'cpu'``, ``'cuda'`` or ``None`` to let the library choose.
         max_length: Token limit per pair. Longer passages are truncated.
+        normalize: Map raw logits to relevance between 0 and 1 with a sigmoid, the
+            same range as :class:`CohereCompatibleReranker`, so score thresholds such
+            as the one in :class:`CorrectiveRAG` keep their meaning. Ranking is unchanged.
         model: Already loaded model with a ``predict`` method. Skips loading.
     """
 
@@ -114,12 +124,14 @@ class CrossEncoderReranker(Reranker):
         batch_size: int = 32,
         device: str | None = None,
         max_length: int = 512,
+        normalize: bool = True,
         model: Any = None,
     ) -> None:
         if batch_size <= 0:
             raise ValueError("batch_size must be positive")
         self.model_name = model_name
         self.batch_size = batch_size
+        self.normalize = normalize
         if model is None:
             model = _load_module().CrossEncoder(model_name, device=device, max_length=max_length)
         self._model = model
@@ -135,6 +147,8 @@ class CrossEncoderReranker(Reranker):
         pairs = [(query, item.chunk.text) for item in results]
         raw_scores = self._model.predict(pairs, batch_size=self.batch_size, show_progress_bar=False)
         scores = _as_floats(raw_scores)
+        if self.normalize:
+            scores = [_sigmoid(score) for score in scores]
         if len(scores) != len(results):
             raise ValueError("The model returned a different number of scores than pairs")
         scored = [
