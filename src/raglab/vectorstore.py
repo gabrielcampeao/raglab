@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict
@@ -14,6 +15,33 @@ def _matches_metadata(chunk: Chunk, filters: Mapping[str, str] | None) -> bool:
     if not filters:
         return True
     return all(chunk.metadata.get(key) == value for key, value in filters.items())
+
+
+def _validated_vectors(
+    vectors: Iterable[Sequence[float]], expected: int | None
+) -> list[list[float]]:
+    """Convert vectors to float lists and reject anything a similarity search cannot rank."""
+    converted = [[float(value) for value in vector] for vector in vectors]
+    if not converted:
+        return converted
+    width = expected if expected is not None else len(converted[0])
+    if width == 0:
+        raise ValueError("Vectors must have at least one dimension")
+    for vector in converted:
+        if len(vector) != width:
+            raise ValueError(f"All vectors must have {width} dimensions")
+        if not all(math.isfinite(value) for value in vector):
+            raise ValueError("Vectors must contain only finite numbers")
+    return converted
+
+
+def _validated_query(query_vector: Sequence[float], expected: int | None) -> list[float]:
+    if len(query_vector) != expected:
+        raise ValueError(f"Query has {len(query_vector)} dimensions but the store holds {expected}")
+    query = [float(value) for value in query_vector]
+    if not all(math.isfinite(value) for value in query):
+        raise ValueError("Query vector must contain only finite numbers")
+    return query
 
 
 class VectorStore(ABC):
@@ -63,14 +91,9 @@ class InMemoryVectorStore(VectorStore):
 
     def add(self, chunks: Iterable[Chunk], vectors: Iterable[Sequence[float]]) -> None:
         new_chunks = list(chunks)
-        new_vectors = [[float(value) for value in vector] for vector in vectors]
+        new_vectors = _validated_vectors(vectors, self.dimensions)
         if len(new_chunks) != len(new_vectors):
             raise ValueError("Each chunk needs exactly one vector")
-        if not new_vectors:
-            return
-        expected = self.dimensions if self.dimensions is not None else len(new_vectors[0])
-        if any(len(vector) != expected for vector in new_vectors):
-            raise ValueError(f"All vectors must have {expected} dimensions")
         self._chunks.extend(new_chunks)
         self._vectors.extend(new_vectors)
 
@@ -89,10 +112,7 @@ class InMemoryVectorStore(VectorStore):
             raise ValueError("k must be positive")
         if not self._chunks:
             return []
-        if len(query_vector) != self.dimensions:
-            raise ValueError(
-                f"Query has {len(query_vector)} dimensions but the store holds {self.dimensions}"
-            )
+        query_vector = _validated_query(query_vector, self.dimensions)
         results = [
             SearchResult(chunk=chunk, score=cosine_similarity(query_vector, vector))
             for chunk, vector in zip(self._chunks, self._vectors, strict=True)

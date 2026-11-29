@@ -75,3 +75,22 @@ def test_save_and_load_round_trip(store: InMemoryVectorStore, tmp_path: Path) ->
 
     assert restored.chunks == store.chunks
     assert restored.search([0.0, 1.0], k=1)[0].chunk.id == "doc#1"
+
+
+@pytest.mark.parametrize("store_type", ["memory", "hnsw"])
+@pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])
+def test_stores_reject_non_finite_vectors(store_type: str, bad_value: float) -> None:
+    from raglab.hnsw import HNSWVectorStore
+
+    vector_store = InMemoryVectorStore() if store_type == "memory" else HNSWVectorStore()
+    with pytest.raises(ValueError, match="finite"):
+        vector_store.add([_chunk(0), _chunk(1)], [[1.0, 0.0], [bad_value, 1.0]])
+    assert len(vector_store) == 0
+    vector_store.add([_chunk(0)], [[1.0, 0.0]])
+    with pytest.raises(ValueError, match="finite"):
+        vector_store.search([bad_value, 0.0])
+
+
+def test_memory_store_rejects_empty_vectors() -> None:
+    with pytest.raises(ValueError, match="dimension"):
+        InMemoryVectorStore().add([_chunk(0)], [[]])

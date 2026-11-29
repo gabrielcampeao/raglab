@@ -7,7 +7,12 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from raglab.models import Chunk, SearchResult
 from raglab.vectormath import Vector, _fast_dot, norm, normalize
-from raglab.vectorstore import VectorStore, _matches_metadata
+from raglab.vectorstore import (
+    VectorStore,
+    _matches_metadata,
+    _validated_query,
+    _validated_vectors,
+)
 
 
 def _cosine_distance(first: Sequence[float], second: Sequence[float]) -> float:
@@ -165,16 +170,9 @@ class HNSWVectorStore(VectorStore):
 
     def add(self, chunks: Iterable[Chunk], vectors: Iterable[Sequence[float]]) -> None:
         new_chunks = list(chunks)
-        raw_vectors = [[float(value) for value in vector] for vector in vectors]
+        raw_vectors = _validated_vectors(vectors, self.dimensions)
         if len(new_chunks) != len(raw_vectors):
             raise ValueError("Each chunk needs exactly one vector")
-        if not raw_vectors:
-            return
-        expected = self.dimensions if self.dimensions is not None else len(raw_vectors[0])
-        if expected == 0:
-            raise ValueError("Vectors must have at least one dimension")
-        if any(len(vector) != expected for vector in raw_vectors):
-            raise ValueError(f"All vectors must have {expected} dimensions")
         for chunk, raw in zip(new_chunks, raw_vectors, strict=True):
             self._insert_node(chunk, normalize(raw))
 
@@ -197,10 +195,7 @@ class HNSWVectorStore(VectorStore):
             raise ValueError("k must be positive")
         if self._entry_point is None:
             return []
-        if len(query_vector) != self.dimensions:
-            raise ValueError(
-                f"Query has {len(query_vector)} dimensions but the store holds {self.dimensions}"
-            )
+        query_vector = _validated_query(query_vector, self.dimensions)
         if norm(query_vector) == 0.0:
             matching = [
                 SearchResult(chunk=chunk, score=0.0)
