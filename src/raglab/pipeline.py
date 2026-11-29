@@ -11,6 +11,13 @@ from raglab.documents import load_directory
 from raglab.generation import ExtractiveGenerator, Generator
 from raglab.models import Chunk, Document, SearchResult
 from raglab.parent_child import ParentChildRetriever
+from raglab.persistence import (
+    chunk_from_dict,
+    chunk_to_dict,
+    read_json,
+    require,
+    write_json_atomic,
+)
 from raglab.prompting import (
     DEFAULT_TEMPLATE,
     build_prompt,
@@ -25,6 +32,9 @@ from raglab.retrievers import HybridRetriever, MetadataFilter, Retriever
 from raglab.security import ContextSanitizer
 from raglab.telemetry import TraceSink, build_trace_event
 from raglab.verification import GroundingReport, verify_answer
+
+INDEX_FORMAT = "raglab.pipeline"
+INDEX_VERSION = 1
 
 
 @dataclass(frozen=True)
@@ -136,6 +146,32 @@ class RAGPipeline:
         if self.cache is not None:
             self.cache.clear()
         return removed
+
+    def save_index(self, path: str | Path) -> None:
+        write_json_atomic(
+            path,
+            {
+                "format": INDEX_FORMAT,
+                "version": INDEX_VERSION,
+                "chunks": [chunk_to_dict(chunk) for chunk in self._chunks],
+            },
+        )
+
+    def load_index(self, path: str | Path) -> int:
+        raw = read_json(path, "pipeline index", INDEX_FORMAT, INDEX_VERSION)
+        raw_chunks = raw.get("chunks")
+        require(isinstance(raw_chunks, list), "pipeline index", "chunks must be a list")
+        chunks = [chunk_from_dict(item, "pipeline index") for item in raw_chunks]
+        require(
+            len({chunk.id for chunk in chunks}) == len(chunks),
+            "pipeline index",
+            "chunk ids must be unique",
+        )
+        self._chunks = chunks
+        self.retriever.index(self._chunks)
+        if self.cache is not None:
+            self.cache.clear()
+        return len(chunks)
 
     def ingest_directory(self, path: str | Path) -> int:
         return self.ingest(load_directory(path))

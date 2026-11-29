@@ -190,3 +190,55 @@ def test_remove_drops_document_chunks_and_clears_cache() -> None:
     assert pipeline.remove(["keep.md"]) == 1
     with pytest.raises(RuntimeError, match="Ingest documents"):
         pipeline.retrieve("signing key")
+
+
+def test_pipeline_index_round_trips_through_disk(tmp_path: Path) -> None:
+    import json
+
+    from raglab.parent_child import ParentChildRetriever
+
+    docs = [
+        Document(id="pg.md", text="# Postgres\nUse transaction pooling during saturation."),
+        Document(
+            id="redis.md", text="Flush only the affected Redis keyspace.", metadata={"k": "v"}
+        ),
+    ]
+    for make in (RAGPipeline, lambda: RAGPipeline(ParentChildRetriever(create_retriever("bm25")))):
+        original = make()
+        original.ingest(docs)
+        target = tmp_path / "index.json"
+        original.save_index(target)
+
+        restored = make()
+        assert restored.load_index(target) == len(original.chunks)
+        assert restored.chunks == original.chunks
+        assert restored.retrieve("redis keyspace") == original.retrieve("redis keyspace")
+
+    raw = json.loads(target.read_text(encoding="utf-8"))
+    raw["chunks"].append(raw["chunks"][0])
+    target.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError, match="unique"):
+        RAGPipeline().load_index(target)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "{broken",
+        '{"format": "raglab.hnsw", "version": 1, "chunks": []}',
+        '{"format": "raglab.pipeline", "version": 2, "chunks": []}',
+        '{"format": "raglab.pipeline", "version": 1, "chunks": {}}',
+        '{"format": "raglab.pipeline", "version": 1, "chunks": [{"id": 1}]}',
+        "[]",
+    ],
+)
+def test_pipeline_load_index_rejects_bad_files(tmp_path: Path, content: str) -> None:
+    from raglab import IndexFileError
+
+    target = tmp_path / "index.json"
+    target.write_text(content, encoding="utf-8")
+    pipeline = RAGPipeline()
+    pipeline.ingest([Document(id="a.md", text="kept when loading fails")])
+    with pytest.raises(IndexFileError):
+        pipeline.load_index(target)
+    assert len(pipeline.chunks) == 1

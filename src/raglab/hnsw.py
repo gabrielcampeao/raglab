@@ -1,16 +1,20 @@
 from __future__ import annotations
 
 import heapq
-import json
 import math
-import os
 import random
-import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from raglab.models import Chunk, SearchResult
+from raglab.persistence import (
+    chunk_from_dict,
+    chunk_to_dict,
+    read_json,
+    require,
+    write_json_atomic,
+)
 from raglab.vectormath import Vector, _fast_dot, norm, normalize
 from raglab.vectorstore import (
     VectorStore,
@@ -24,35 +28,11 @@ FORMAT_VERSION = 1
 
 
 def _require(condition: bool, message: str) -> None:
-    if not condition:
-        raise ValueError(f"Invalid HNSW index file: {message}")
-
-
-def _string_map(raw: Any, label: str) -> dict[str, str]:
-    _require(isinstance(raw, dict), f"{label} must be an object")
-    _require(
-        all(isinstance(key, str) and isinstance(value, str) for key, value in raw.items()),
-        f"{label} must map strings to strings",
-    )
-    return dict(raw)
+    require(condition, "HNSW index", message)
 
 
 def _parse_chunk(raw: Any) -> Chunk:
-    _require(isinstance(raw, dict), "each chunk must be an object")
-    for name in ("id", "text", "document_id"):
-        _require(isinstance(raw.get(name), str), f"chunk {name} must be a string")
-    position = raw.get("position")
-    _require(
-        isinstance(position, int) and not isinstance(position, bool) and position >= 0,
-        "chunk position must be a non negative integer",
-    )
-    return Chunk(
-        id=raw["id"],
-        text=raw["text"],
-        document_id=raw["document_id"],
-        position=position,
-        metadata=_string_map(raw.get("metadata", {}), "chunk metadata"),
-    )
+    return chunk_from_dict(raw, "HNSW index")
 
 
 def _is_index(value: Any, size: int) -> bool:
@@ -241,42 +221,15 @@ class HNSWVectorStore(VectorStore):
             "entry_point": self._entry_point,
             "max_level": self._max_level,
             "rng_state": self._rng.getstate(),
-            "chunks": [
-                {
-                    "id": chunk.id,
-                    "text": chunk.text,
-                    "document_id": chunk.document_id,
-                    "position": chunk.position,
-                    "metadata": chunk.metadata,
-                }
-                for chunk in self._chunks
-            ],
+            "chunks": [chunk_to_dict(chunk) for chunk in self._chunks],
             "vectors": self._vectors,
             "neighbors": self._neighbors,
         }
-        target = Path(path)
-        handle, temp_name = tempfile.mkstemp(
-            dir=target.parent if str(target.parent) else ".",
-            prefix=f".{target.name}.",
-            suffix=".tmp",
-        )
-        try:
-            with os.fdopen(handle, "w", encoding="utf-8") as stream:
-                json.dump(payload, stream, allow_nan=False, separators=(",", ":"))
-            os.replace(temp_name, target)
-        except BaseException:
-            Path(temp_name).unlink(missing_ok=True)
-            raise
+        write_json_atomic(path, payload)
 
     @classmethod
     def load(cls, path: str | Path) -> HNSWVectorStore:
-        try:
-            raw = json.loads(Path(path).read_text(encoding="utf-8"))
-        except json.JSONDecodeError as error:
-            raise ValueError(f"Invalid HNSW index file: {error}") from error
-        _require(isinstance(raw, dict), "top level must be an object")
-        _require(raw.get("format") == FORMAT_NAME, "unknown format")
-        _require(raw.get("version") == FORMAT_VERSION, "unsupported version")
+        raw = read_json(path, "HNSW index", FORMAT_NAME, FORMAT_VERSION)
         params = raw.get("params")
         _require(isinstance(params, dict), "params must be an object")
         for name in ("m", "ef_construction", "ef_search", "seed"):

@@ -33,6 +33,7 @@ from raglab.graph import EntityGraphRetriever, KnowledgeGraph, extract_entities
 from raglab.hnsw import HNSWVectorStore
 from raglab.models import Chunk, Document, SearchResult
 from raglab.parent_child import ParentChildRetriever, build_parent_child_chunks
+from raglab.persistence import IndexFileError
 from raglab.pipeline import Answer, PipelineTrace, RAGPipeline
 from raglab.prompting import (
     DEFAULT_TEMPLATE,
@@ -98,6 +99,7 @@ __all__ = [
     "HybridRetriever",
     "InMemoryTraceSink",
     "InMemoryVectorStore",
+    "IndexFileError",
     "JsonlTraceSink",
     "KnowledgeGraph",
     "MarkdownSection",
