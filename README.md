@@ -368,7 +368,7 @@ curl -s http://127.0.0.1:8000/v1/ask \
 * Grounding checks measure word overlap, not semantic entailment. They catch invented facts that share no words with the sources, but not every subtle misreading.
 * The HTTP server handles one pipeline call at a time behind a lock. Only the optional write routes are authenticated. It fits local use, demos and internal tools.
 * Without `--index-file`, documents added through `/v1/ingest` live in memory only and a restart rebuilds the index from `--data`. With it, the JSON file becomes the record, so back it up like any other data file.
-* Every ingest or removal reindexes the whole corpus, which keeps the indexes simple and exact but makes each write cost grow with corpus size.
+* Dense retrieval with a stateless embedder (hashing, sentence-transformers, OpenAI, Ollama) indexes incrementally: a write embeds only new text and only touches changed chunks in the vector store. BM25, TF IDF and the entity graph still rebuild on every write. They are in memory and cheap at the corpus sizes above, but the cost grows with the corpus.
 
 ## 9. Repository structure and documentation map
 
