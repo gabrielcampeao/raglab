@@ -1,0 +1,44 @@
+{
+  "dataset": "nfcorpus",
+  "split": "test",
+  "documents": 3633,
+  "queries": 323,
+  "results": [
+    {
+      "system": "bm25",
+      "ndcg@10": 0.3264,
+      "recall@100": 0.2432,
+      "ms_per_query": 2.6
+    },
+    {
+      "system": "hashing dense",
+      "ndcg@10": 0.1807,
+      "recall@100": 0.1923,
+      "ms_per_query": 210.8
+    },
+    {
+      "system": "hybrid bm25 + hashing",
+      "ndcg@10": 0.296,
+      "recall@100": 0.2474,
+      "ms_per_query": 228.7
+    },
+    {
+      "system": "bge small dense",
+      "ndcg@10": 0.3455,
+      "recall@100": 0.3111,
+      "ms_per_query": 129.5
+    },
+    {
+      "system": "hybrid bm25 + bge",
+      "ndcg@10": 0.3651,
+      "recall@100": 0.3132,
+      "ms_per_query": 137.8
+    },
+    {
+      "system": "hybrid bm25 + bge + cross encoder top 30",
+      "ndcg@10": 0.3603,
+      "recall@100": 0.3132,
+      "ms_per_query": 2459.1
+    }
+  ]
+}

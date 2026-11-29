@@ -7,7 +7,7 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 ### Added
 
 * `SentenceTransformerEmbedder` and `CrossEncoderReranker` run local neural embeddings and cross encoder reranking through the new `sentence-transformers` extra. They load lazily, so the core keeps zero runtime dependencies, and BGE models get their query prefix automatically.
-* `scripts/benchmark_beir.py` measures the retrievers on public BEIR datasets with nDCG@10 and Recall@100. Results for SciFact and NFCorpus live in `docs/benchmarks/`.
+* `scripts/benchmark_beir.py` measures the retrievers on public BEIR datasets with nDCG@10 and Recall@100. Results for SciFact and NFCorpus live in `docs/benchmarks/` and match published BM25 and `bge-small-en-v1.5` scores.
 * `RAGPipeline.ask_stream` and `Generator.stream` produce answers piece by piece, with server sent events support in `OpenAICompatibleGenerator`. `POST /v1/ask` streams when the body sets `"stream": true`.
 * A CI job runs the Qdrant, pgvector and Chroma adapters against live backends.
 * `HybridRetriever(weights=...)` scales each retriever's share of the fused score, so a weak retriever can stay in the mix without dragging a strong one down.

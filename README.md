@@ -124,26 +124,27 @@ Growing the vector corpus `10x` from `200` to `2000` vectors (`24D` clustered un
 
 The charts above use the project's own corpus. To compare with other libraries, [scripts/benchmark_beir.py](scripts/benchmark_beir.py) runs the retrievers on public [BEIR](https://github.com/beir-cellar/beir) datasets and reports nDCG@10 and Recall@100 over the full test split. Raw results live in [docs/benchmarks/](docs/benchmarks/).
 
-SciFact, 5,183 documents and 300 queries:
+Full test splits of SciFact (5,183 documents, 300 queries) and NFCorpus (3,633 documents, 323 queries):
 
-| System | nDCG@10 | Recall@100 |
-| --- | --- | --- |
-| BM25 | 0.670 | 0.903 |
-| Hashing dense (built in, lexical) | 0.431 | 0.700 |
-| Hybrid BM25 + hashing, equal weights | 0.546 | 0.890 |
-| `bge-small-en-v1.5` dense | 0.713 | 0.942 |
-| Hybrid BM25 + `bge-small-en-v1.5` | 0.711 | **0.968** |
-| Hybrid + MiniLM cross encoder on the top 30 | 0.699 | 0.968 |
+| System | SciFact nDCG@10 | SciFact Recall@100 | NFCorpus nDCG@10 | NFCorpus Recall@100 |
+| --- | --- | --- | --- | --- |
+| BM25 | 0.670 | 0.903 | 0.326 | 0.243 |
+| Hashing dense (built in, lexical) | 0.431 | 0.700 | 0.181 | 0.192 |
+| Hybrid BM25 + hashing, equal weights | 0.546 | 0.890 | 0.296 | 0.247 |
+| `bge-small-en-v1.5` dense | **0.713** | 0.942 | 0.346 | 0.311 |
+| Hybrid BM25 + `bge-small-en-v1.5` | 0.711 | **0.968** | **0.365** | **0.313** |
+| Hybrid + MiniLM cross encoder on the top 30 | 0.699 | 0.968 | 0.360 | 0.313 |
 
-BM25 and `bge-small-en-v1.5` match their published SciFact scores (0.665 and about 0.713), which checks the harness. Three findings shape the defaults you should pick:
+BM25 and `bge-small-en-v1.5` land on their published scores for both datasets (SciFact 0.665 and about 0.713, NFCorpus 0.325 and about 0.34), which checks the harness. Three findings shape the defaults you should pick:
 
-* The built in hashing embedder is a teaching and offline fallback, not a production retriever. Next to BM25 at equal weight it lowers nDCG@10 from 0.670 to 0.546. Use `HybridRetriever(weights=...)` to down weight it, or replace it with a neural embedder.
-* A neural embedder is where hybrid search pays off: BM25 plus `bge-small-en-v1.5` finds 96.8% of relevant documents in the top 100, the best recall of any system here.
-* The MS MARCO cross encoder slightly lowers nDCG@10 on scientific claims. Rerankers trained on web search do not always transfer, so measure on your own data before adding one.
+* The built in hashing embedder is a teaching and offline fallback, not a production retriever. Next to BM25 at equal weight it lowers nDCG@10 on both datasets. Use `HybridRetriever(weights=...)` to down weight it, or replace it with a neural embedder.
+* A neural embedder is where hybrid search pays off. BM25 plus `bge-small-en-v1.5` has the best recall on both datasets and the best nDCG@10 on NFCorpus, and stays within 0.002 of the dense model on SciFact.
+* The MS MARCO cross encoder slightly lowers nDCG@10 on both datasets. Rerankers trained on web search do not always transfer to scientific and medical text, so measure on your own data before adding one.
 
 ```bash
 pip install -e ".[sentence-transformers]"
 python scripts/benchmark_beir.py --dataset scifact --neural --json docs/benchmarks/beir_scifact.json
+python scripts/benchmark_beir.py --dataset nfcorpus --neural --json docs/benchmarks/beir_nfcorpus.json
 ```
 
 ## 4. Example system: Atlas Pay Incident Copilot

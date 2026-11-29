@@ -103,3 +103,21 @@ jobs:
               raise SystemExit('Qdrant did not become ready')
           "
       - run: pytest tests/integration -v -rs
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip build twine
+      - run: python -m build
+      - run: python -m twine check --strict dist/*
+      - name: Install the wheel in a clean environment
+        run: |
+          python -m venv /tmp/wheel-env
+          /tmp/wheel-env/bin/pip install dist/*.whl
+          cd /tmp
+          /tmp/wheel-env/bin/raglab --version
+          /tmp/wheel-env/bin/python -c "import raglab, raglab.integrations; print(raglab.__version__)"
