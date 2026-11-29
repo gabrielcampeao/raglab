@@ -10,6 +10,12 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+* `InMemoryVectorStore` and `HNSWVectorStore` reject vectors and queries that hold NaN or infinity. The HNSW graph used to rank such a chunk with a perfect score of 1.0, and the flat store returned NaN scores that broke the sort. The flat store also rejects vectors with zero dimensions, like the HNSW store already did.
+* `DenseRetriever` with a TF IDF embedder no longer fails on a corpus made only of punctuation. The store stays empty and search returns no results.
+* `OpenAICompatibleGenerator` raises `GenerationError` when the API returns a null or non text `content`, which happens on refusals and tool calls. It used to return the literal answer "None".
+* `load_cases` requires `answerable` to be a real boolean and rejects answerable cases with no relevant sources. A value such as `"false"` used to count as answerable.
+* The CLI prints a single error line for any file system error, such as an unreadable cases path or a port already in use, instead of a traceback.
+* `raglab serve` answers 500 with a generic message for unexpected server failures. They used to come back as 400 with the raw exception text, or drop the connection with no reply. Clients that disconnect mid request no longer print tracebacks.
 * `CorrectiveRAG` no longer caches an answer found after relaxing filters under the original filtered scope. That answer is now stored without filters, so a filtered request can never receive chunks from outside its own filter through the cache.
 * `RAGPipeline.ask` skips the semantic cache when `retrieval_query` differs from `question`, because the cached answer would belong to a different question.
 * `raglab serve` answers 502 instead of 400 when the language model upstream fails, with a fixed message that does not expose the upstream URL or error details. `GenerationError` was being caught by the generic client error branch.
@@ -21,6 +27,8 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ### Security
 
+* `raglab serve` gives each connection 20 seconds to send its request line and headers, so a client trickling one byte at a time can no longer hold a connection slot. The busy reply sent when the pool is full no longer blocks the accept loop.
+* `urllib_transport` stops reading a model API response after 8 MiB.
 * `strip_invisible_characters` now also removes Unicode tag characters (the ASCII smuggling range from U+E0000 to U+E007F), bidi isolates from U+2066 to U+2069, invisible math operators, variation selectors (U+FE00 to U+FE0F and U+E0100 to U+E01EF), the Arabic letter mark, Hangul fillers, the soft hyphen, the Mongolian vowel separator and DEL. Hidden instructions written with those characters used to reach the prompt untouched.
 * `SemanticCache` takes a new `max_scopes` argument (default 64) and drops the least recently used filter scope once the limit is reached. A cache hit keeps its scope alive. Before this, every distinct filter set sent to `raglab serve` opened a new bucket that was never freed.
 * `raglab serve` rejects `k` values outside 1 to 50 and refuses to start when the default `top_k` is above 50. It closes idle connections after 15 seconds, ignores query strings when routing and sends `nosniff`, `no-store` and `no-referrer` headers on every response, error pages from the standard library included. It also caps concurrent connections at 64 by default (`max_connections`), answering 503 once the cap is reached, and gives each request body 30 seconds in total to arrive, so slow clients can no longer hold threads indefinitely. The inspector page also ships a strict Content Security Policy that only allows its own inline script by hash.
