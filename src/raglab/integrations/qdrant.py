@@ -71,6 +71,12 @@ class QdrantVectorStore(VectorStore):
         vector_list = [[float(val) for val in vec] for vec in vectors]
         if len(chunk_list) != len(vector_list):
             raise ValueError("Each chunk needs exactly one vector")
+        for chunk in chunk_list:
+            clashes = sorted(_RESERVED_KEYS.intersection(chunk.metadata))
+            if clashes:
+                raise ValueError(
+                    f"Chunk {chunk.id} uses reserved metadata keys: {', '.join(clashes)}"
+                )
         if not vector_list:
             return
         expected = self._dimensions if self._dimensions is not None else len(vector_list[0])

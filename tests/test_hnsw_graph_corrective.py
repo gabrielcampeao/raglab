@@ -378,3 +378,19 @@ def test_corrective_rag_does_not_cache_relaxed_answer_under_original_filters() -
 
     assert outcome.decision == "relaxed_filters"
     assert cache.lookup(question, filters={"tenant": "a"}) is None
+
+
+def test_corrective_rag_uses_rrf_gate_for_interleave_multi_query() -> None:
+    from raglab.corrective import _resolve_min_top_score
+    from raglab.query import MultiQueryRetriever, SubQuestionDecomposer
+
+    pipeline = RAGPipeline(
+        retriever=MultiQueryRetriever(
+            DenseRetriever(HashingEmbedder(dimensions=64)),
+            SubQuestionDecomposer(),
+            fusion="interleave",
+        ),
+        reranker=CrossTermReranker(),
+    )
+
+    assert _resolve_min_top_score(pipeline, None) == 0.01

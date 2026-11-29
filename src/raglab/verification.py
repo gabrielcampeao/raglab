@@ -10,12 +10,9 @@ from raglab.text import tokenize
 
 _CITATION_PATTERN = re.compile(r"\[(\d+)\]")
 _SEGMENT_SPLIT = re.compile(r"(?<=[.!?])\s+(?!\[)|(?<=\])\s+(?!\[)|\n+")
-_ABSTENTION_PHRASES = (
-    "could not find an answer",
-    "do not know",
-    "don't know",
-    "insufficient context",
-    "not contain the answer",
+_ABSTENTION_PATTERN = re.compile(
+    r"could not find an answer|insufficient context|not contain the answer"
+    r"|\b(?:i|we)\s+(?:do\s+not|don't|don\u2019t)\s+know\b"
 )
 
 
@@ -105,7 +102,7 @@ def verify_answer(
         or (
             not cited_indices
             and len(segments) <= 1
-            and any(phrase in lowered for phrase in _ABSTENTION_PHRASES)
+            and _ABSTENTION_PATTERN.search(lowered) is not None
         )
     )
 

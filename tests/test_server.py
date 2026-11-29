@@ -222,3 +222,30 @@ def test_http_server_maps_generation_error_to_bad_gateway() -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def test_http_server_caps_concurrent_connections_and_body_deadline() -> None:
+    import socket
+    import time
+
+    from raglab import server as server_module
+
+    pipeline = RAGPipeline()
+    pipeline.ingest([Document(id="a.md", text="PgBouncer pool_mode transaction.")])
+    server = create_server(pipeline, host="127.0.0.1", port=0, max_connections=1)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    port = server.server_address[1]
+    try:
+        slow = socket.create_connection(("127.0.0.1", port), timeout=5)
+        slow.sendall(b"POST /v1/search HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{")
+        time.sleep(0.3)
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            _json_request(f"http://127.0.0.1:{port}/healthz")
+        assert exc_info.value.code == 503
+        slow.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+    assert server_module.BODY_DEADLINE_SECONDS > 0

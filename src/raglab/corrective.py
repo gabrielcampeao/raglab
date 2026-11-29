@@ -57,7 +57,10 @@ def _resolve_min_top_score(pipeline: RAGPipeline, explicit: float | None) -> flo
         if explicit < 0.0:
             raise ValueError("min_top_score cannot be negative")
         return explicit
-    if pipeline.reranker is None and _uses_rrf_scores(pipeline.retriever):
+    retriever = pipeline.retriever
+    if isinstance(retriever, MultiQueryRetriever) and retriever.fusion == "interleave":
+        return 0.01
+    if pipeline.reranker is None and _uses_rrf_scores(retriever):
         return 0.01
     return 0.25
 

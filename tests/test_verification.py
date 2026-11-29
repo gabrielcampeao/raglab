@@ -91,3 +91,17 @@ def test_verify_answer_rejects_fabricated_claim_mixed_with_abstention_phrase() -
 
     assert report.abstained is False
     assert report.is_verified is False
+
+
+def test_verify_answer_does_not_treat_conditional_dont_know_as_abstention() -> None:
+    report = verify_answer(
+        "If you don't know the root cause, restart pgbouncer and raise max_connections.", []
+    )
+
+    assert report.abstained is False
+    assert report.is_verified is False
+
+
+def test_verify_answer_accepts_first_person_abstention() -> None:
+    assert verify_answer("I don't know based on the provided context.", []).abstained is True
+    assert verify_answer("The context does not contain the answer.", []).abstained is True

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import threading
+import time
 from dataclasses import asdict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +18,8 @@ from raglab.pipeline import RAGPipeline
 MAX_BODY_BYTES = 262_144
 MAX_K = 50
 REQUEST_TIMEOUT_SECONDS = 15.0
+BODY_DEADLINE_SECONDS = 30.0
+MAX_CONNECTIONS = 64
 
 INSPECTOR_HTML = "\n".join(
     [
@@ -173,13 +177,58 @@ def _require_text(body: dict[str, Any], field: str) -> str:
     return value
 
 
+_BUSY_BODY = b'{"error": "Server is too busy"}'
+_BUSY_RESPONSE = (
+    b"HTTP/1.1 503 Service Unavailable\r\n"
+    b"Content-Type: application/json; charset=utf-8\r\n"
+    + f"Content-Length: {len(_BUSY_BODY)}\r\n".encode("ascii")
+    + b"X-Content-Type-Options: nosniff\r\n"
+    b"Cache-Control: no-store\r\n"
+    b"Connection: close\r\n\r\n" + _BUSY_BODY
+)
+
+
+class _BoundedHTTPServer(ThreadingHTTPServer):
+    """Caps concurrent connections so slow clients cannot exhaust threads."""
+
+    daemon_threads = True
+
+    def __init__(self, address: tuple[str, int], handler: Any, max_connections: int) -> None:
+        super().__init__(address, handler)
+        self._slots = threading.BoundedSemaphore(max_connections)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._slots.acquire(blocking=False):
+            with contextlib.suppress(OSError):
+                request.settimeout(0.5)
+                request.recv(65_536)
+                request.sendall(_BUSY_RESPONSE)
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
 def create_server(
     pipeline: RAGPipeline,
     host: str = "127.0.0.1",
     port: int = 8000,
+    *,
+    max_connections: int = MAX_CONNECTIONS,
 ) -> ThreadingHTTPServer:
     if pipeline.top_k > MAX_K:
         raise ValueError(f"top_k must be at most {MAX_K} when serving over HTTP")
+    if max_connections <= 0:
+        raise ValueError("max_connections must be positive")
     lock = threading.Lock()
 
     class _Handler(BaseHTTPRequestHandler):
@@ -213,7 +262,19 @@ def create_server(
             length = int(self.headers.get("Content-Length", "0"))
             if length <= 0 or length > MAX_BODY_BYTES:
                 raise ValueError("Request body must be a non empty JSON object")
-            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            deadline = time.monotonic() + BODY_DEADLINE_SECONDS
+            received = bytearray()
+            while len(received) < length:
+                if time.monotonic() > deadline:
+                    raise ValueError("Request body took too long to arrive")
+                try:
+                    piece = self.rfile.read1(min(65_536, length - len(received)))
+                except TimeoutError as error:
+                    raise ValueError("Request body took too long to arrive") from error
+                if not piece:
+                    raise ValueError("Request body ended early")
+                received.extend(piece)
+            body = json.loads(received.decode("utf-8"))
             if not isinstance(body, dict):
                 raise ValueError("Request body must be a JSON object")
             return body
@@ -301,4 +362,4 @@ def create_server(
             except (ValueError, KeyError, TypeError, RuntimeError, json.JSONDecodeError) as error:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
 
-    return ThreadingHTTPServer((host, port), _Handler)
+    return _BoundedHTTPServer((host, port), _Handler, max_connections)

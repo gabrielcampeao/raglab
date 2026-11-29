@@ -306,3 +306,31 @@ def test_openai_and_ollama_embedders_and_cohere_reranker_parse_protocol_payloads
         "runbooks/pg.md#0",
     ]
     assert reranked[0].score == pytest.approx(0.94)
+
+
+def test_pgvector_filtered_search_falls_back_to_exact_scan_when_short() -> None:
+    conn = _FakePgConnection([])
+    store = PgVectorStore(conn, table_name="rag_chunks", dimensions=4)
+
+    assert store.search([0.5, 0.5, 0.5, 0.5], k=3, filters={"tenant": "a"}) == []
+
+    statements = [sql for sql, _ in conn.cursor_instance.executed]
+    assert any("enable_indexscan = off" in sql for sql in statements)
+    assert sum("metadata @>" in sql for sql in statements) == 2
+
+
+def test_vector_stores_reject_reserved_metadata_keys() -> None:
+    from raglab.integrations.chroma import ChromaVectorStore
+    from raglab.integrations.qdrant import QdrantVectorStore
+
+    chunk = Chunk(
+        id="d#0", text="hello", document_id="d", position=0, metadata={"position": "lead"}
+    )
+    chroma = ChromaVectorStore(client=_FakeChromaClient(), collection_name="c")
+    with pytest.raises(ValueError, match="reserved"):
+        chroma.add([chunk], [[0.1, 0.2, 0.3, 0.4]])
+
+    qchunk = Chunk(id="d#0", text="hello", document_id="d", position=0, metadata={"_text": "x"})
+    qdrant = QdrantVectorStore(location=":memory:", collection_name="q")
+    with pytest.raises(ValueError, match="reserved"):
+        qdrant.add([qchunk], [[0.1, 0.2, 0.3, 0.4]])

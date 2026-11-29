@@ -138,6 +138,13 @@ class PgVectorStore(VectorStore):
         with self._connection.cursor() as cur:
             cur.execute(sql, params)
             rows = cur.fetchall()
+            if filters and len(rows) < k:
+                # HNSW filters after the approximate scan, so a selective filter can
+                # starve the result set. Retry with an exact scan inside a transaction.
+                cur.execute("SET LOCAL enable_indexscan = off")
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+                self._connection.commit()
 
         results: list[SearchResult] = []
         for chunk_id, text, document_id, position, raw_meta, score in rows:
