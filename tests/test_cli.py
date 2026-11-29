@@ -229,3 +229,13 @@ def test_cli_ask_runs_against_hnsw_backend(capsys: pytest.CaptureFixture[str]) -
     search_output = capsys.readouterr().out
     assert search_code == 0
     assert "postgres_pool_saturation.md" in search_output
+
+
+def test_unreadable_cases_file_is_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "guide.md").write_text("Refunds take five days.", encoding="utf-8")
+    code = main(["evaluate", "--data", str(tmp_path), "--cases", str(tmp_path)])
+
+    assert code == 1
+    assert "raglab: error:" in capsys.readouterr().err

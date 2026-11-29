@@ -330,6 +330,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         handler: Callable[[argparse.Namespace], int] = args.handler
         return handler(args)
-    except (FileNotFoundError, ValueError, RuntimeError, GenerationError) as error:
+    except (OSError, ValueError, RuntimeError, GenerationError) as error:
         print(f"raglab: error: {error}", file=sys.stderr)
         return 1
