@@ -9,6 +9,7 @@ from raglab.retrievers import (
     BM25Retriever,
     DenseRetriever,
     HybridRetriever,
+    MetadataFilter,
     Retriever,
     create_retriever,
 )
@@ -211,3 +212,32 @@ def test_retrievers_handle_corpus_without_any_words(name: str) -> None:
     retriever.index([Chunk(id="a", text="!!! ??? ...", document_id="a", position=0)])
 
     assert retriever.retrieve("refund policy") == []
+
+
+def test_hybrid_weights_scale_each_retriever_and_validate() -> None:
+
+    class _Fixed(BM25Retriever):
+        def __init__(self, order: list[str]) -> None:
+            super().__init__()
+            self.order = order
+
+        def retrieve(
+            self, query: str, k: int = 3, *, filters: MetadataFilter | None = None
+        ) -> list[SearchResult]:
+            return [
+                SearchResult(Chunk(id=cid, text=cid, document_id=cid, position=0), 1.0)
+                for cid in self.order[:k]
+            ]
+
+    first, second = _Fixed(["a", "b"]), _Fixed(["b", "a"])
+    assert HybridRetriever([first, second], weights=[2.0, 1.0]).retrieve("q", 2)[0].chunk.id == "a"
+    assert HybridRetriever([first, second], weights=[1.0, 2.0]).retrieve("q", 2)[0].chunk.id == "b"
+    assert [
+        r.chunk.id for r in HybridRetriever([first, second], weights=[0, 1]).retrieve("q", 2)
+    ] == [
+        "b",
+        "a",
+    ]
+    for bad in ([1.0], [-1.0, 1.0], [0.0, 0.0], [float("nan"), 1.0]):
+        with pytest.raises(ValueError):
+            HybridRetriever([first, second], weights=bad)

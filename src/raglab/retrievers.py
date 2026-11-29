@@ -176,6 +176,10 @@ class HybridRetriever(Retriever):
         retrievers: Defaults to a dense retriever plus BM25.
         rrf_k: RRF smoothing constant. Larger values flatten rank differences.
         candidate_pool: Results taken from each retriever before fusion.
+        weights: One non negative weight per retriever, multiplied into its RRF
+            contribution. Defaults to equal weights. Lower the weight of a weak
+            retriever, such as a lexical embedder next to BM25, so it cannot drag
+            down the stronger one.
     """
 
     def __init__(
@@ -184,6 +188,7 @@ class HybridRetriever(Retriever):
         *,
         rrf_k: int = 60,
         candidate_pool: int = 20,
+        weights: Sequence[float] | None = None,
     ) -> None:
         if rrf_k <= 0:
             raise ValueError("rrf_k must be positive")
@@ -192,6 +197,16 @@ class HybridRetriever(Retriever):
         self.retrievers = (
             list(retrievers) if retrievers else [DenseRetriever(HashingEmbedder()), BM25Retriever()]
         )
+        if weights is None:
+            weights = [1.0] * len(self.retrievers)
+        resolved = [float(weight) for weight in weights]
+        if len(resolved) != len(self.retrievers):
+            raise ValueError("weights needs one value per retriever")
+        if any(not math.isfinite(weight) or weight < 0 for weight in resolved):
+            raise ValueError("weights must be finite and non negative")
+        if not any(resolved):
+            raise ValueError("at least one weight must be positive")
+        self.weights = resolved
         self.rrf_k = rrf_k
         self.candidate_pool = candidate_pool
 
@@ -207,7 +222,9 @@ class HybridRetriever(Retriever):
         pool = max(k, self.candidate_pool)
         fused: dict[str, float] = {}
         chunks: dict[str, Chunk] = {}
-        for retriever in self.retrievers:
+        for retriever, weight in zip(self.retrievers, self.weights, strict=True):
+            if weight == 0:
+                continue
             candidates = (
                 retriever.retrieve(query, pool, filters=filters)
                 if filters is not None
@@ -215,7 +232,7 @@ class HybridRetriever(Retriever):
             )
             for rank, result in enumerate(candidates, start=1):
                 chunk_id = result.chunk.id
-                fused[chunk_id] = fused.get(chunk_id, 0.0) + 1.0 / (self.rrf_k + rank)
+                fused[chunk_id] = fused.get(chunk_id, 0.0) + weight / (self.rrf_k + rank)
                 chunks[chunk_id] = result.chunk
         results = [
             SearchResult(chunk=chunks[chunk_id], score=score) for chunk_id, score in fused.items()
