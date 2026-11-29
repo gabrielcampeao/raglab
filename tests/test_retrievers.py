@@ -201,3 +201,13 @@ def test_every_retriever_indexes_section_heading_metadata(name: str) -> None:
 
     assert len(results) == 1
     assert results[0].chunk.id == "pg#0"
+
+
+@pytest.mark.parametrize("name", ["dense", "tfidf", "bm25", "hybrid"])
+def test_retrievers_handle_corpus_without_any_words(name: str) -> None:
+    from raglab.retrievers import create_retriever
+
+    retriever = create_retriever(name)
+    retriever.index([Chunk(id="a", text="!!! ??? ...", document_id="a", position=0)])
+
+    assert retriever.retrieve("refund policy") == []

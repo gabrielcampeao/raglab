@@ -65,8 +65,12 @@ class DenseRetriever(Retriever):
         texts = [_searchable_text(chunk) for chunk in chunk_list]
         self.embedder.fit(texts)
         self.store.clear()
-        if chunk_list:
-            self.store.add(chunk_list, self.embedder.embed(texts))
+        if not chunk_list:
+            return
+        vectors = self.embedder.embed(texts)
+        # A fitted vocabulary can be empty (punctuation only corpus): nothing is searchable.
+        if vectors and len(vectors[0]) > 0:
+            self.store.add(chunk_list, vectors)
 
     def retrieve(
         self, query: str, k: int = 3, *, filters: MetadataFilter | None = None
