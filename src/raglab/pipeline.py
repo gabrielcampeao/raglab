@@ -114,7 +114,10 @@ class RAGPipeline:
         else:
             chunker = chunk_markdown_documents if self.markdown_aware else chunk_documents
             new_chunks = chunker(cleaned_docs, self.max_chars, self.overlap)
-        self._chunks.extend(new_chunks)
+        replaced_ids = {doc.id for doc in cleaned_docs}
+        self._chunks = [
+            chunk for chunk in self._chunks if chunk.document_id not in replaced_ids
+        ] + new_chunks
         self.retriever.index(self._chunks)
         if self.cache is not None:
             self.cache.clear()

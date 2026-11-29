@@ -149,3 +149,18 @@ def test_pipeline_rejects_non_positive_k_in_retrieve_and_ask(
         pipeline.retrieve("refund", k=0)
     with pytest.raises(ValueError):
         pipeline.ask("refund", k=0)
+
+
+def test_ingest_replaces_chunks_of_a_document_ingested_again() -> None:
+    from raglab.models import Document
+
+    pipeline = RAGPipeline()
+    pipeline.ingest([Document(id="refunds.md", text="Refunds take five days.")])
+    pipeline.ingest([Document(id="pricing.md", text="The plan costs ten dollars.")])
+    added = pipeline.ingest([Document(id="refunds.md", text="Refunds take ten business days.")])
+
+    assert added == 1
+    assert sorted(chunk.id for chunk in pipeline.chunks) == ["pricing.md#0", "refunds.md#0"]
+    texts = [chunk.text for chunk in pipeline.chunks]
+    assert "Refunds take five days." not in texts
+    assert "Refunds take ten business days." in texts
