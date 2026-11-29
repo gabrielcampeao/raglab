@@ -69,6 +69,7 @@ pipeline = RAGPipeline(
 When embeddings must update inside the same database transaction as operational records, `PgVectorStore` provisions the `vector` extension, creates an HNSW cosine index (`vector_cosine_ops`) alongside a `JSONB` GIN index (`jsonb_path_ops`), and pushes metadata filters down via `@>`:
 
 ```python
+# pip install "raglab[postgres]"
 import psycopg
 from raglab import DenseRetriever, RAGPipeline
 from raglab.integrations import OllamaEmbedder, PgVectorStore

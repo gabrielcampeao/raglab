@@ -51,7 +51,7 @@ Both produce L2 normalized vectors in [vectorstore.py](../src/raglab/vectorstore
 cosine(q, d) = (q . d) / (||q|| * ||d||)
 ```
 
-Both retrievers index `f"{section}\n{chunk.text}"` whenever `metadata["section"]` is present, making section titles searchable alongside body sentences.
+Both embedders index `f"{section}\n{chunk.text}"` whenever `metadata["section"]` is present, making section titles searchable alongside body sentences.
 
 ## Phase 2: Two stage online retrieval and diversification
 
@@ -76,7 +76,7 @@ RRF(d) = sum over retrievers r of 1 / (rrf_k + rank_r(d))
 
 ### Second stage cross feature reranking and MMR
 
-First stage retrievers score bag of words statistics across the entire index. Once `HybridRetriever` narrows the corpus down to a candidate pool (16 chunks by default), [reranking.py](../src/raglab/reranking.py) applies two richer operations at negligible latency cost:
+First stage retrievers score bag of words statistics across the entire index. Once `HybridRetriever` narrows the corpus down to a candidate pool (15 chunks by default in `RAGPipeline`, 16 in the incident copilot), [reranking.py](../src/raglab/reranking.py) applies two richer operations at negligible latency cost:
 
 1. **`CrossTermReranker`:** Combines normalized first stage prior (`0.25`), distinct query term coverage (`0.35`), ordered bigram overlap plus tightest multi term window span (`0.25`), and section heading overlap (`0.15`). A chunk where `connection pool saturation` appears contiguously under a matching heading outranks a chunk where those three words appear 40 tokens apart.
 2. **`diversify_mmr` (Maximal Marginal Relevance):** Greedily selects `k` chunks maximizing relevance minus Jaccard token redundancy against chunks already chosen:
@@ -100,7 +100,7 @@ Fixed `top_k` ignores chunk length variance. `pack_context` in [prompting.py](..
 [verification.py](../src/raglab/verification.py) inspects every generated answer before returning it to the caller and attaches a `GroundingReport`:
 
 * **Citation bounds:** Extracts all `[n]` markers and flags any index outside `1..len(sources)` in `invalid_citations`.
-* **Claim attribution:** Splits the answer into claim segments, resolves each segment's cited sources, and checks that at least `40%` of the claim's normalized content tokens appear in those cited passages (`grounded_ratio`).
+* **Claim attribution:** Splits the answer into claim segments, resolves each segment's cited sources, and marks a segment grounded when at least `40%` of its normalized content tokens appear in those cited passages. Uncited segments are checked against all retrieved passages. `grounded_ratio` is the share of grounded segments, and `is_verified` requires a ratio of at least `0.5` with no invalid citations.
 * **Trap abstention:** Detects explicit refusal responses when evidence is absent (`abstained=True`). Paired with query coverage thresholds in `ExtractiveGenerator`, this eliminates false answers on out of scope infrastructure questions (`100%` abstention accuracy vs `0%` to `25%` on unguarded baselines).
 
 ![Quality versus latency frontier](assets/latency_vs_quality.svg)

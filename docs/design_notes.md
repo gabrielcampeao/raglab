@@ -1,6 +1,6 @@
 # Engineering design notes
 
-These notes record the core architectural tradeoffs behind `raglab` so changes can be evaluated against explicit constraints. See [architecture_spec.md](architecture_spec.md) for the full 0.2 specification and design review Q and A.
+These notes record the core architectural tradeoffs behind `raglab` so changes can be evaluated against explicit constraints. See [architecture_spec.md](architecture_spec.md) for the full specification and design review Q and A.
 
 ## Core constraints
 
@@ -13,7 +13,7 @@ These notes record the core architectural tradeoffs behind `raglab` so changes c
 
 | Subsystem | Choice | Rationale |
 | --- | --- | --- |
-| Language floor | Python 3.10+ standard library | Structural pattern matching, `pairwise`, modern union types, zero external wheel churn |
+| Language floor | Python 3.10+ standard library | `itertools.pairwise`, `zip(strict=True)`, modern union types, zero external wheel churn |
 | Structural ingestion | ATX heading stack + atomic code fences | Keeps SQL and shell commands intact and attaches `section` breadcrumbs to every chunk |
 | First stage retrieval | Dense cosine + Okapi BM25 fused via RRF (`k=60`) | Scale invariant rank fusion combining exact identifier recall with n gram similarity |
 | Metadata filtering | Prefiltering inside each retriever | Prevents dominant services from starving small metadata slices |

@@ -30,7 +30,7 @@ Alongside the core library, `projects/incident_copilot` ships a complete operati
 
 ## Self answered architectural Q and A
 
-Before locking the design, we pose and settle the critical engineering questions that separate a toy RAG script from a senior architecture.
+These are the engineering questions settled before locking the design, with the answer each one led to.
 
 ### 1. Why does naive sentence chunking fail on real engineering documents, and how should raglab chunk Markdown?
 
@@ -50,17 +50,17 @@ Overlapping chunks or repetitive sections often cause the top 3 results to repea
 
 ### 5. How should the prompt builder handle strict context window budgets?
 
-Fixed `top_k` counts chunks, not tokens, so three large chunks can overflow a tight latency or cost budget while five short chunks fit easily. `pack_context` estimates token counts (`max(1, round(len(text) / 4))` or word based heuristic) and greedily packs ranked results until `max_tokens` would be exceeded, always keeping at least the top result if it fits or truncating cleanly.
+Fixed `top_k` counts chunks, not tokens, so three large chunks can overflow a tight latency or cost budget while five short chunks fit easily. `estimate_tokens` approximates token counts as `ceil(words * 1.3)`, and `pack_context` greedily packs ranked results until the next one would exceed `max_tokens`.
 
 ### 6. How do we verify grounding and catch unanswerable questions without calling a second LLM judge?
 
 `verify_answer` inspects the generated answer against the retrieved `SearchResult` sequence and returns a `GroundingReport`:
 * `abstained`: true when the answer matches `NO_ANSWER` or explicit refusal patterns.
 * `cited_indices` and `invalid_citations`: parses `[n]` markers and flags indices outside `1..len(sources)`.
-* `grounded_sentences` and `total_sentences`: checks each non abstaining claim sentence for content token overlap (`>= 0.4` of sentence content terms or at least 2 shared terms) against the cited chunk (or all retrieved chunks if uncited).
+* `grounded_sentences` and `total_sentences`: checks each non abstaining claim sentence for content token overlap (at least `0.4` of the sentence content terms) against the cited chunks, or against all retrieved chunks when the sentence carries no citation.
 * `grounded_ratio`: `grounded_sentences / total_sentences` (`1.0` on valid abstention with empty claims, `0.0` when invalid citations appear without support).
 
-In `ExtractiveGenerator`, requiring a minimum query overlap ratio (`min_term_matches` / `min_coverage`) prevents weak single word coincidences on common technical nouns from fabricating answers to out of scope questions.
+In `ExtractiveGenerator`, requiring minimum query overlap (`min_shared_terms` and `min_overlap_ratio`) prevents weak single word coincidences on common technical nouns from fabricating answers to out of scope questions.
 
 ### 7. Which retrieval metrics matter beyond Hit Rate and MRR?
 
@@ -70,11 +70,11 @@ In `ExtractiveGenerator`, requiring a minimum query overlap ratio (`min_term_mat
 
 A pure Python SVG renderer in `scripts/generate_charts.py` executes the benchmark suite and chunking sweep, writes raw measurements to `projects/incident_copilot/benchmark_results.json`, and emits crisp, self contained vector charts (`docs/assets/*.svg`) with embedded styling, exact axis ticks, data labels, and legends. Automated tests parse every SVG as XML and verify its synchronization with the benchmark runner.
 
-### 9. How do 0.2 features preserve backward compatibility with 0.1 callers, short queries, unanswerable benchmarks, and per case filters?
+### 9. How did the two stage features stay backward compatible with earlier callers, short queries, unanswerable benchmarks, and per case filters?
 
-* `RAGPipeline()` keeps 0.1 defaults (`markdown_aware=False`, `reranker=None`, `mmr_lambda=None`, `max_context_tokens=None`), while `IncidentCopilot` and opt in CLI flags activate the full two stage stack.
+* `RAGPipeline()` keeps the original single stage defaults (`markdown_aware=False`, `reranker=None`, `mmr_lambda=None`, `max_context_tokens=None`), while `build_incident_copilot()` and opt in CLI flags activate the full two stage stack.
 * `ExtractiveGenerator` defaults to `min_shared_terms=1` and `min_overlap_ratio=0.0`. When stricter values are configured, `effective_min_terms = min(min_shared_terms, len(query_terms))` ensures single token queries remain answerable, evaluating overlap against chunk body plus section terms and accepting candidates that satisfy `effective_overlap >= effective_min_terms` along with either `coverage >= min_overlap_ratio` or at least `max(3, min_shared_terms)` direct sentence term matches.
-* `EvalCase` stays frozen and hashable by storing `category: str = "general"`, `answerable: bool = True`, and `filters: tuple[tuple[str, str], ...] = ()`. `evaluate_retrieval` scores only `answerable=True` cases (raising `ValueError` if an answerable case has no `relevant_sources` or if no answerable cases exist) and forwards `filters=case.filter_map` whenever `retrieve` accepts a `filters` keyword parameter. `evaluate_by_category` returns `dict[str, RetrievalReport]` across categories that contain answerable cases, while `evaluate_pipeline` evaluates both answerable grounding and unanswerable abstention across the full dataset.
+* `EvalCase` stays frozen and hashable by storing `category: str = "general"`, `answerable: bool = True`, and `filters: tuple[tuple[str, str], ...] = ()`. `evaluate_retrieval` scores only `answerable=True` cases (`load_cases` rejects answerable cases without `relevant_sources` and non boolean `answerable` values, and scoring raises `ValueError` when no answerable cases exist) and forwards `filters=case.filter_map` whenever `retrieve` accepts a `filters` keyword parameter. `evaluate_by_category` returns `dict[str, RetrievalReport]` across categories that contain answerable cases, while `evaluate_pipeline` evaluates both answerable grounding and unanswerable abstention across the full dataset.
 
 ## Module and directory design
 
@@ -86,21 +86,22 @@ A pure Python SVG renderer in `scripts/generate_charts.py` executes the benchmar
 * `src/raglab/generation.py`: upgrades `ExtractiveGenerator` with configurable `min_overlap_ratio` / `min_shared_terms` so unanswerable queries abstain reliably instead of matching a stray word.
 * `src/raglab/pipeline.py`: adds `PipelineTrace`, optional `reranker`, `mmr_lambda`, `max_context_tokens`, `markdown_aware` chunking, `filters` in `retrieve`/`ask`, and attaches `trace` and `grounding` to `Answer`.
 * `src/raglab/evaluation.py`: adds `EvalCase.category` and `EvalCase.answerable`, `ndcg` and `precision` on `RetrievalReport`, `EndToEndReport`, `evaluate_by_category`, and `evaluate_pipeline`.
-* `src/raglab/cli.py`: supports `--rerank`, `--max-tokens`, `--filter key=value`, and a `copilot` / `benchmark` flow or clean CLI flags.
+* `src/raglab/cli.py`: exposes `ask`, `search`, `evaluate` and `serve`, with `--rerank`, `--mmr`, `--max-tokens`, `--filter key=value`, `--backend` and related flags.
 * `projects/incident_copilot/`:
   * `corpus/runbooks/*.md`, `corpus/postmortems/*.md`, `corpus/architecture/*.md` (12 realistic SRE documents)
   * `benchmark.json` (24 labeled queries across `exact_signal`, `paraphrase`, `scoped_triage`, and `unanswerable`)
-  * `copilot.py` (reusable `IncidentCopilot` assembling metadata enriched ingestion, hybrid RRF, cross term reranking, MMR, token budget packing, and grounding verification, plus autonomous playbook runner and ablation suite)
+  * `copilot.py` (`build_incident_copilot()` assembling metadata enriched ingestion, hybrid RRF, cross term reranking, MMR, token budget packing, and grounding verification, plus autonomous playbook runner and ablation suite)
   * `run_playbook.py` (CLI entry script that runs the self answering incident triage playbook and ablation table)
-  * `README.md` (dedicated engineering writeup of the flagship system)
+  * `README.md` (engineering writeup of the copilot)
 * `scripts/generate_charts.py` and `docs/assets/*.svg`:
   * `architecture_overview.svg`
   * `retrieval_ablation.svg`
   * `chunk_size_tradeoff.svg`
   * `latency_vs_quality.svg`
+  * `advanced_rag_taxonomy.svg`, `ecosystem_tooling_map.svg` and `hnsw_scaling_benchmark.svg`
 
 
-## Version 0.5 gap analysis: advanced RAG patterns and research studies
+## Advanced RAG patterns and research studies
 
 ### 10. What retrieval and context patterns still separate modular RAG from complete production architectures?
 
@@ -111,9 +112,9 @@ A pure Python SVG renderer in `scripts/generate_charts.py` executes the benchmar
 * **Research study guides (`docs/advanced_rag_patterns.md` and `docs/evaluation_and_failure_taxonomy.md`):** Document the mathematical foundations, architectural taxonomy (`docs/assets/advanced_rag_taxonomy.svg`), RAG Triad metrics, calibration matrices, and failure root cause playbooks.
 
 
-## Version 1.0 frontier extensions: HNSW, entity graph, and corrective loops
+## HNSW, entity graph, and corrective loops
 
-### 11. How does version 1.0 bring approximate vector search, multi hop graph retrieval, and self correcting control loops into the zero dependency core?
+### 11. How does the core bring approximate vector search, multi hop graph retrieval, and self correcting control loops into the zero dependency core?
 
 * **Pure Python HNSW (`HNSWVectorStore` in `src/raglab/hnsw.py`):** Implements the Malkov and Yashunin layered small world graph (`m`, `ef_construction`, `ef_search`), greedy upper layer descent, heuristic neighbor diversity pruning, and exact filtered fallback when a narrow metadata predicate leaves fewer than `k` beam hits. Exposed directly through `--backend hnsw` in `src/raglab/cli.py` and benchmarked against `InMemoryVectorStore` in `docs/assets/hnsw_scaling_benchmark.svg`.
 * **Multi hop Entity GraphRAG (`KnowledgeGraph` and `EntityGraphRetriever` in `src/raglab/graph.py`):** Extracts operational entities (error codes, backtick symbols, dotted configuration keys, acronyms, and service nouns), builds a weighted co occurrence graph across indexed chunks, and propagates decaying activation energy across configurable hop depth weighted by inverse entity frequency.
