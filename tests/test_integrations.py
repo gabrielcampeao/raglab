@@ -334,3 +334,34 @@ def test_vector_stores_reject_reserved_metadata_keys() -> None:
     qdrant = QdrantVectorStore(location=":memory:", collection_name="q")
     with pytest.raises(ValueError, match="reserved"):
         qdrant.add([qchunk], [[0.1, 0.2, 0.3, 0.4]])
+
+
+def _adapter_stores() -> list[Any]:
+    return [
+        QdrantVectorStore(collection_name="nan_check", location=":memory:"),
+        PgVectorStore(_FakePgConnection([]), table_name="rag_chunks", dimensions=2),
+        ChromaVectorStore(collection_name="nan_check", client=_FakeChromaClient()),
+    ]
+
+
+@pytest.mark.parametrize("index", [0, 1, 2], ids=["qdrant", "pgvector", "chroma"])
+def test_adapters_reject_non_finite_vectors_and_queries(index: int) -> None:
+    store = _adapter_stores()[index]
+    chunk = _sample_chunks()[0]
+
+    with pytest.raises(ValueError, match="finite"):
+        store.add([chunk], [[float("nan"), 1.0]])
+    store.add([chunk], [[1.0, 0.0]])
+    with pytest.raises(ValueError, match="finite"):
+        store.search([float("inf"), 0.0])
+
+
+def test_chroma_reopened_collection_still_accepts_queries() -> None:
+    client = _FakeChromaClient()
+    ChromaVectorStore(collection_name="reopen", client=client).add(
+        [_sample_chunks()[0]], [[1.0, 0.0]]
+    )
+    reopened = ChromaVectorStore(collection_name="reopen", client=client)
+
+    assert reopened.dimensions is None
+    assert len(reopened.search([1.0, 0.0], k=1)) == 1

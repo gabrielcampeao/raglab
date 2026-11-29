@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from raglab.models import Chunk, SearchResult
-from raglab.vectorstore import VectorStore
+from raglab.vectorstore import VectorStore, _validated_query, _validated_vectors
 
 _IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -67,13 +67,11 @@ class PgVectorStore(VectorStore):
 
     def add(self, chunks: Iterable[Chunk], vectors: Iterable[Sequence[float]]) -> None:
         chunk_list = list(chunks)
-        vector_list = list(vectors)
+        vector_list = _validated_vectors(vectors, self._dimensions)
         if len(chunk_list) != len(vector_list):
             raise ValueError("Each chunk needs exactly one vector")
         if not vector_list:
             return
-        if any(len(vec) != self._dimensions for vec in vector_list):
-            raise ValueError(f"All vectors must have {self._dimensions} dimensions")
         sql = (
             f"INSERT INTO {self.table_name} "
             "(id, text, document_id, position, metadata, embedding) "
@@ -112,10 +110,7 @@ class PgVectorStore(VectorStore):
     ) -> list[SearchResult]:
         if k <= 0:
             raise ValueError("k must be positive")
-        if len(query_vector) != self._dimensions:
-            raise ValueError(
-                f"Query has {len(query_vector)} dimensions but table holds {self._dimensions}"
-            )
+        query_vector = _validated_query(query_vector, self._dimensions)
         literal = _vector_literal(query_vector)
         if filters:
             sql = (

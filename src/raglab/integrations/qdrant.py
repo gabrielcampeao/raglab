@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from raglab.models import Chunk, SearchResult
-from raglab.vectorstore import VectorStore
+from raglab.vectorstore import VectorStore, _validated_query, _validated_vectors
 
 _RESERVED_KEYS = frozenset({"_chunk_id", "_text", "_document_id", "_position"})
 
@@ -68,7 +68,7 @@ class QdrantVectorStore(VectorStore):
 
     def add(self, chunks: Iterable[Chunk], vectors: Iterable[Sequence[float]]) -> None:
         chunk_list = list(chunks)
-        vector_list = [[float(val) for val in vec] for vec in vectors]
+        vector_list = _validated_vectors(vectors, self._dimensions)
         if len(chunk_list) != len(vector_list):
             raise ValueError("Each chunk needs exactly one vector")
         for chunk in chunk_list:
@@ -126,10 +126,7 @@ class QdrantVectorStore(VectorStore):
             raise ValueError("k must be positive")
         if not self._client.collection_exists(self.collection_name):
             return []
-        if self._dimensions is not None and len(query_vector) != self._dimensions:
-            raise ValueError(
-                f"Query has {len(query_vector)} dimensions but collection holds {self._dimensions}"
-            )
+        query_vector = _validated_query(query_vector, self._dimensions)
         response = self._client.query_points(
             collection_name=self.collection_name,
             query=[float(val) for val in query_vector],

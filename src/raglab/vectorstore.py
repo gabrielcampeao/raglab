@@ -35,7 +35,7 @@ def _validated_vectors(
 
 
 def _validated_query(query_vector: Sequence[float], expected: int | None) -> list[float]:
-    if len(query_vector) != expected:
+    if expected is not None and len(query_vector) != expected:
         raise ValueError(f"Query has {len(query_vector)} dimensions but the store holds {expected}")
     query = [float(value) for value in query_vector]
     if not all(math.isfinite(value) for value in query):
