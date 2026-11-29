@@ -4,6 +4,8 @@ import base64
 import contextlib
 import hashlib
 import json
+import socket
+import sys
 import threading
 import time
 from dataclasses import asdict
@@ -19,6 +21,7 @@ MAX_BODY_BYTES = 262_144
 MAX_K = 50
 REQUEST_TIMEOUT_SECONDS = 15.0
 BODY_DEADLINE_SECONDS = 30.0
+HEADER_DEADLINE_SECONDS = 20.0
 MAX_CONNECTIONS = 64
 
 INSPECTOR_HTML = "\n".join(
@@ -199,10 +202,12 @@ class _BoundedHTTPServer(ThreadingHTTPServer):
 
     def process_request(self, request: Any, client_address: Any) -> None:
         if not self._slots.acquire(blocking=False):
+            # Never block the accept loop: drain what already arrived, send what fits.
             with contextlib.suppress(OSError):
-                request.settimeout(0.5)
-                request.recv(65_536)
-                request.sendall(_BUSY_RESPONSE)
+                request.setblocking(False)
+                with contextlib.suppress(BlockingIOError):
+                    request.recv(65_536)
+                request.send(_BUSY_RESPONSE)
             self.shutdown_request(request)
             return
         try:
@@ -210,6 +215,13 @@ class _BoundedHTTPServer(ThreadingHTTPServer):
         except Exception:
             self._slots.release()
             raise
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # A client that disconnects or is cut off by a deadline is routine, not a crash.
+        error = sys.exc_info()[1]
+        if isinstance(error, (OSError, ValueError)):
+            return
+        super().handle_error(request, client_address)
 
     def process_request_thread(self, request: Any, client_address: Any) -> None:
         try:
@@ -233,6 +245,29 @@ def create_server(
 
     class _Handler(BaseHTTPRequestHandler):
         timeout = REQUEST_TIMEOUT_SECONDS
+        _read_watchdog: threading.Timer | None = None
+
+        def setup(self) -> None:
+            super().setup()
+            # Bound the total time spent reading the request line and headers, so a
+            # client trickling one byte per read cannot keep a connection slot forever.
+            watchdog = threading.Timer(HEADER_DEADLINE_SECONDS, self._abort_slow_client)
+            watchdog.daemon = True
+            watchdog.start()
+            self._read_watchdog = watchdog
+
+        def _abort_slow_client(self) -> None:
+            with contextlib.suppress(OSError):
+                self.connection.shutdown(socket.SHUT_RDWR)
+
+        def _stop_watchdog(self) -> None:
+            if self._read_watchdog is not None:
+                self._read_watchdog.cancel()
+                self._read_watchdog = None
+
+        def finish(self) -> None:
+            self._stop_watchdog()
+            super().finish()
 
         @property
         def route(self) -> str:
@@ -274,12 +309,14 @@ def create_server(
                 if not piece:
                     raise ValueError("Request body ended early")
                 received.extend(piece)
+            self._stop_watchdog()
             body = json.loads(received.decode("utf-8"))
             if not isinstance(body, dict):
                 raise ValueError("Request body must be a JSON object")
             return body
 
         def do_GET(self) -> None:
+            self._stop_watchdog()
             if self.route == "/healthz":
                 with lock:
                     count = len(pipeline.chunks)

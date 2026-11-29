@@ -240,12 +240,59 @@ def test_http_server_caps_concurrent_connections_and_body_deadline() -> None:
         slow = socket.create_connection(("127.0.0.1", port), timeout=5)
         slow.sendall(b"POST /v1/search HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n{")
         time.sleep(0.3)
-        with pytest.raises(urllib.error.HTTPError) as exc_info:
+        with pytest.raises((urllib.error.URLError, ConnectionError)) as exc_info:
             _json_request(f"http://127.0.0.1:{port}/healthz")
-        assert exc_info.value.code == 503
+        if isinstance(exc_info.value, urllib.error.HTTPError):
+            assert exc_info.value.code == 503
         slow.close()
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
     assert server_module.BODY_DEADLINE_SECONDS > 0
+
+
+def test_http_server_drops_clients_that_trickle_headers(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+    import time
+
+    from raglab import server as server_module
+
+    monkeypatch.setattr(server_module, "HEADER_DEADLINE_SECONDS", 0.3)
+    server, thread, _base = _start(RAGPipeline())
+    port = server.server_address[1]
+    try:
+        slow = socket.create_connection(("127.0.0.1", port), timeout=5)
+        slow.sendall(b"GET /healthz HTTP/1.1\r\nHost: x\r\n")
+        time.sleep(0.8)
+        slow.settimeout(2)
+        try:
+            data = slow.recv(1024)
+        except ConnectionError:
+            data = b""
+        assert data == b"" or b"200" not in data.split(b"\r\n", 1)[0]
+        slow.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_http_server_stays_quiet_when_clients_disconnect(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import socket
+
+    server, thread, base = _start(RAGPipeline())
+    port = server.server_address[1]
+    try:
+        client = socket.create_connection(("127.0.0.1", port), timeout=5)
+        crlf = bytes((13, 10))
+        client.sendall(b"POST /v1/search HTTP/1.1" + crlf + b"Content-Length: 50" + crlf * 2)
+        client.close()
+        _json_request(f"{base}/healthz")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+    assert "Traceback" not in capsys.readouterr().err
