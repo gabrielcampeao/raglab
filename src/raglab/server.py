@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import threading
 from dataclasses import asdict
@@ -12,6 +14,8 @@ from raglab.generation import GenerationError
 from raglab.pipeline import RAGPipeline
 
 MAX_BODY_BYTES = 262_144
+MAX_K = 50
+REQUEST_TIMEOUT_SECONDS = 15.0
 
 INSPECTOR_HTML = "\n".join(
     [
@@ -62,7 +66,14 @@ INSPECTOR_HTML = "\n".join(
         "  </div>",
         '  <div id="out" class="panel" style="display:none"></div>',
         "</main>",
-        "<script>",
+        "<script>{script}</script>",
+        "</body>",
+        "</html>",
+    ]
+)
+
+_INSPECTOR_SCRIPT = "\n".join(
+    [
         'document.getElementById("run").addEventListener("click", async () => {',
         '  const question = document.getElementById("q").value;',
         '  const rawFilters = document.getElementById("f").value.trim();',
@@ -112,10 +123,23 @@ INSPECTOR_HTML = "\n".join(
         "  }",
         "  out.innerHTML = html;",
         "});",
-        "</script>",
-        "</body>",
-        "</html>",
     ]
+)
+
+_SCRIPT_HASH = base64.b64encode(hashlib.sha256(_INSPECTOR_SCRIPT.encode("utf-8")).digest()).decode(
+    "ascii"
+)
+
+INSPECTOR_HTML = INSPECTOR_HTML.replace("{script}", _INSPECTOR_SCRIPT)
+
+INSPECTOR_CSP = (
+    "default-src 'none'; "
+    f"script-src 'sha256-{_SCRIPT_HASH}'; "
+    "style-src 'unsafe-inline'; "
+    "connect-src 'self'; "
+    "base-uri 'none'; "
+    "form-action 'none'; "
+    "frame-ancestors 'none'"
 )
 
 
@@ -137,6 +161,8 @@ def _parse_k(raw: Any) -> int | None:
         return None
     if isinstance(raw, bool) or not isinstance(raw, int):
         raise ValueError("'k' must be an integer")
+    if not 1 <= raw <= MAX_K:
+        raise ValueError(f"'k' must be between 1 and {MAX_K}")
     return raw
 
 
@@ -152,17 +178,34 @@ def create_server(
     host: str = "127.0.0.1",
     port: int = 8000,
 ) -> ThreadingHTTPServer:
+    if pipeline.top_k > MAX_K:
+        raise ValueError(f"top_k must be at most {MAX_K} when serving over HTTP")
     lock = threading.Lock()
 
     class _Handler(BaseHTTPRequestHandler):
+        timeout = REQUEST_TIMEOUT_SECONDS
+
+        @property
+        def route(self) -> str:
+            return self.path.split("?", 1)[0]
+
+        def _send_common_headers(self, content_type: str, length: int) -> None:
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(length))
+
+        def end_headers(self) -> None:
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            super().end_headers()
+
         def log_message(self, format: str, *args: object) -> None:
             return None
 
         def _send_json(self, status: int, payload: dict[str, Any]) -> None:
             raw = json.dumps(payload).encode("utf-8")
             self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(raw)))
+            self._send_common_headers("application/json; charset=utf-8", len(raw))
             self.end_headers()
             self.wfile.write(raw)
 
@@ -176,7 +219,7 @@ def create_server(
             return body
 
         def do_GET(self) -> None:
-            if self.path == "/healthz":
+            if self.route == "/healthz":
                 with lock:
                     count = len(pipeline.chunks)
                 self._send_json(
@@ -184,18 +227,19 @@ def create_server(
                     {"status": "ok", "version": __version__, "chunks": count},
                 )
                 return
-            if self.path == "/":
+            if self.route == "/":
                 raw = INSPECTOR_HTML.encode("utf-8")
                 self.send_response(HTTPStatus.OK)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(raw)))
+                self._send_common_headers("text/html; charset=utf-8", len(raw))
+                self.send_header("Content-Security-Policy", INSPECTOR_CSP)
+                self.send_header("X-Frame-Options", "DENY")
                 self.end_headers()
                 self.wfile.write(raw)
                 return
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
         def do_POST(self) -> None:
-            if self.path not in ("/v1/search", "/v1/ask"):
+            if self.route not in ("/v1/search", "/v1/ask"):
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
                 return
             try:
@@ -203,7 +247,7 @@ def create_server(
                 filters = _parse_filters(body.get("filters"))
                 k_val = _parse_k(body.get("k"))
 
-                if self.path == "/v1/search":
+                if self.route == "/v1/search":
                     query = _require_text(body, "query")
                     with lock:
                         results = pipeline.retrieve(query, k=k_val, filters=filters)

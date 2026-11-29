@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from raglab.models import Chunk, Document, SearchResult
 
 _INVISIBLE_PATTERN = re.compile(
-    r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff\x00-\x08\x0b\x0c\x0e-\x1f]"
+    r"[\u00ad\u061c\u115f\u1160\u3164\ufe00-\ufe0f\U000e0100-\U000e01ef\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"
+    r"\x00-\x08\x0b\x0c\x0e-\x1f\x7f\U000e0000-\U000e007f]"
 )
 
 DEFAULT_INJECTION_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (

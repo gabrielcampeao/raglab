@@ -37,10 +37,16 @@ def load_directory(
     for file in sorted(root.rglob("*")):
         if not file.is_file() or file.suffix.lower() not in allowed:
             continue
-        text = file.read_text(encoding="utf-8").strip()
+        relative_path = file.relative_to(root)
+        if any(part.startswith(".") for part in relative_path.parent.parts):
+            continue
+        try:
+            text = file.read_text(encoding="utf-8").strip()
+        except UnicodeDecodeError as error:
+            raise ValueError(f"{relative_path.as_posix()} is not valid UTF 8 text") from error
         if not text:
             continue
-        relative = file.relative_to(root).as_posix()
+        relative = relative_path.as_posix()
         metadata = {**manifest.get(relative, {}), "source": relative}
         documents.append(Document(id=relative, text=text, metadata=metadata))
     return documents

@@ -34,17 +34,21 @@ class SemanticCache:
         *,
         similarity_threshold: float = 0.92,
         max_entries: int = 256,
+        max_scopes: int = 64,
         ttl_seconds: float | None = None,
     ) -> None:
         if not 0.0 < similarity_threshold <= 1.0:
             raise ValueError("similarity_threshold must be in (0, 1]")
         if max_entries <= 0:
             raise ValueError("max_entries must be positive")
+        if max_scopes <= 0:
+            raise ValueError("max_scopes must be positive")
         if ttl_seconds is not None and ttl_seconds <= 0:
             raise ValueError("ttl_seconds must be positive")
         self.embedder = embedder if embedder is not None else HashingEmbedder(dimensions=512)
         self.similarity_threshold = similarity_threshold
         self.max_entries = max_entries
+        self.max_scopes = max_scopes
         self.ttl_seconds = ttl_seconds
         self._buckets: dict[ScopeKey, list[_CacheEntry]] = {}
 
@@ -76,6 +80,7 @@ class SemanticCache:
                 best_entry = entry
         if best_entry is None or best_score < self.similarity_threshold:
             return None
+        self._buckets[scope] = self._buckets.pop(scope)
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         cached_trace = replace(
             best_entry.answer.trace,
@@ -98,7 +103,10 @@ class SemanticCache:
         if norm(query_vector) == 0.0:
             return
         scope = _canonical_scope(filters)
-        bucket = self._buckets.setdefault(scope, [])
+        bucket = self._buckets.pop(scope, [])
+        self._buckets[scope] = bucket
+        while len(self._buckets) > self.max_scopes:
+            del self._buckets[next(iter(self._buckets))]
         bucket.append(_CacheEntry(vector=query_vector, created_at=time.monotonic(), answer=answer))
         if len(bucket) > self.max_entries:
             del bucket[0 : len(bucket) - self.max_entries]

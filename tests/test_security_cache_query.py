@@ -115,3 +115,49 @@ def test_jsonl_trace_sink_persists_structured_query_events(tmp_path: Path) -> No
     assert len(lines) == 1
     assert '"verified": true' in lines[0]
     assert '"sources": ["a.md"]' in lines[0]
+
+
+def test_strip_invisible_characters_removes_tag_and_bidi_smuggling() -> None:
+    from raglab.security import strip_invisible_characters
+
+    hidden = "".join(chr(0xE0000 + ord(c)) for c in "leak key")
+    text = f"pool­mode⁦ safe⁩{hidden}⁢\x7f ok"
+
+    assert strip_invisible_characters(text) == "poolmode safe ok"
+
+
+def test_semantic_cache_caps_number_of_filter_scopes() -> None:
+    from raglab.pipeline import Answer
+
+    cache = SemanticCache(embedder=HashingEmbedder(dimensions=64), max_scopes=2)
+    answer = Answer.__new__(Answer)
+    for service in ("a", "b", "c"):
+        cache.store("pool saturation", answer, filters={"service": service})
+
+    assert cache.lookup("pool saturation", filters={"service": "a"}) is None
+    assert len(cache._buckets) == 2
+
+
+def test_strip_invisible_characters_removes_variation_selector_payloads() -> None:
+    from raglab.security import strip_invisible_characters
+
+    payload = "".join(chr(0xE0100 + b) for b in b"leak") + "️؜ㅤ"
+
+    assert strip_invisible_characters(f"ok{payload}!") == "ok!"
+
+
+def test_semantic_cache_lookup_hit_keeps_scope_alive() -> None:
+    cache = SemanticCache(embedder=HashingEmbedder(dimensions=64), max_scopes=2)
+    pipeline = RAGPipeline(cache=cache)
+    pipeline.ingest(
+        [
+            Document(id=f"{name}.md", text="pool saturation fix", metadata={"service": name})
+            for name in ("hot", "b", "c")
+        ]
+    )
+    pipeline.ask("pool saturation fix", filters={"service": "hot"})
+    pipeline.ask("pool saturation fix", filters={"service": "b"})
+    assert pipeline.ask("pool saturation fix", filters={"service": "hot"}).trace.cache_hit
+    pipeline.ask("pool saturation fix", filters={"service": "c"})
+
+    assert pipeline.ask("pool saturation fix", filters={"service": "hot"}).trace.cache_hit

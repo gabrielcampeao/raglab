@@ -2,6 +2,18 @@
 
 Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+* `load_directory` skips files inside hidden folders such as `.git` or `.cache` while still loading dotfiles placed in visible folders, and a file that is not valid UTF 8 now raises a `ValueError` naming that file instead of a bare decode error.
+
+### Security
+
+* `strip_invisible_characters` now also removes Unicode tag characters (the ASCII smuggling range from U+E0000 to U+E007F), bidi isolates from U+2066 to U+2069, invisible math operators, variation selectors (U+FE00 to U+FE0F and U+E0100 to U+E01EF), the Arabic letter mark, Hangul fillers, the soft hyphen, the Mongolian vowel separator and DEL. Hidden instructions written with those characters used to reach the prompt untouched.
+* `SemanticCache` takes a new `max_scopes` argument (default 64) and drops the least recently used filter scope once the limit is reached. A cache hit keeps its scope alive. Before this, every distinct filter set sent to `raglab serve` opened a new bucket that was never freed.
+* `raglab serve` rejects `k` values outside 1 to 50 and refuses to start when the default `top_k` is above 50. It closes idle connections after 15 seconds, ignores query strings when routing and sends `nosniff`, `no-store` and `no-referrer` headers on every response, error pages from the standard library included. The idle timeout applies per socket read, so a deployment exposed to untrusted clients should still sit behind a reverse proxy that limits connections. The inspector page also ships a strict Content Security Policy that only allows its own inline script by hash.
+
 ## [1.0.0] November 27, 2026
 
 ### Added

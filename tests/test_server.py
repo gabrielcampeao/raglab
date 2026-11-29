@@ -137,3 +137,67 @@ def test_http_server_returns_json_error_for_empty_pipeline() -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def _start(pipeline: RAGPipeline) -> tuple[Any, threading.Thread, str]:
+    server = create_server(pipeline, host="127.0.0.1", port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread, f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def test_http_server_rejects_out_of_range_k_and_sends_safety_headers() -> None:
+    pipeline = RAGPipeline()
+    pipeline.ingest([Document(id="a.md", text="PgBouncer pool_mode transaction.")])
+    server, thread, base = _start(pipeline)
+    try:
+        for bad_k in (0, -3, 10_000):
+            with pytest.raises(urllib.error.HTTPError) as exc_info:
+                _json_request(f"{base}/v1/search", {"query": "pool", "k": bad_k})
+            assert exc_info.value.code == 400
+
+        with urllib.request.urlopen(f"{base}/healthz?probe=1", timeout=5) as resp:
+            assert resp.status == 200
+            assert resp.headers["X-Content-Type-Options"] == "nosniff"
+            assert resp.headers["Cache-Control"] == "no-store"
+        with urllib.request.urlopen(f"{base}/", timeout=5) as resp:
+            csp = resp.headers["Content-Security-Policy"]
+            assert "frame-ancestors 'none'" in csp
+            assert "connect-src 'self'" in csp
+        assert server.RequestHandlerClass.timeout is not None
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_inspector_csp_hash_matches_inline_script_body() -> None:
+    import base64
+    import hashlib
+    import re
+
+    from raglab.server import INSPECTOR_CSP, INSPECTOR_HTML
+
+    body = re.search(r"<script>(.*?)</script>", INSPECTOR_HTML, re.DOTALL)
+    assert body is not None
+    digest = base64.b64encode(hashlib.sha256(body.group(1).encode("utf-8")).digest()).decode()
+    assert f"'sha256-{digest}'" in INSPECTOR_CSP
+
+
+def test_create_server_rejects_oversized_default_k() -> None:
+    with pytest.raises(ValueError):
+        create_server(RAGPipeline(top_k=500), host="127.0.0.1", port=0)
+
+
+def test_stdlib_error_pages_carry_safety_headers() -> None:
+    server, thread, base = _start(RAGPipeline())
+    try:
+        req = urllib.request.Request(f"{base}/", method="PUT")
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(req, timeout=5)
+        assert exc_info.value.code == 501
+        assert exc_info.value.headers["X-Content-Type-Options"] == "nosniff"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
