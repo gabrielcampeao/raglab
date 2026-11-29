@@ -124,6 +124,8 @@ class RAGPipeline:
         return len(new_chunks)
 
     def remove(self, document_ids: Iterable[str]) -> int:
+        if isinstance(document_ids, str):
+            raise TypeError("remove expects a list of document ids, not a single string")
         targets = set(document_ids)
         kept = [chunk for chunk in self._chunks if chunk.document_id not in targets]
         removed = len(self._chunks) - len(kept)

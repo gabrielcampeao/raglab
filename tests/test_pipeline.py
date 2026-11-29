@@ -185,6 +185,8 @@ def test_remove_drops_document_chunks_and_clears_cache() -> None:
     assert cache.lookup("refunds approval") is None
     assert all(hit.chunk.document_id == "keep.md" for hit in pipeline.retrieve("refunds"))
     assert pipeline.remove(["missing.md"]) == 0
+    with pytest.raises(TypeError, match="single string"):
+        pipeline.remove("keep.md")
     assert pipeline.remove(["keep.md"]) == 1
     with pytest.raises(RuntimeError, match="Ingest documents"):
         pipeline.retrieve("signing key")

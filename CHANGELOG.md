@@ -16,6 +16,8 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+* `HNSWVectorStore.load` raises `ValueError` for a malformed `rng_state` object instead of a bare `KeyError`. Found by fuzzing the loader with random corruptions.
+* `RAGPipeline.remove` raises `TypeError` when given a single string. Passing `"doc.md"` used to be read as a set of characters and silently removed nothing.
 * `RAGPipeline.ingest` replaces the chunks of a document that is ingested again under the same id. It used to append a second copy, so the outdated text stayed searchable next to the new one and chunk ids were duplicated.
 * `QdrantVectorStore`, `PgVectorStore` and `ChromaVectorStore` reject NaN and infinite values in vectors and queries with the same `ValueError` as the core stores.
 * `InMemoryVectorStore` and `HNSWVectorStore` reject vectors and queries that hold NaN or infinity. The HNSW graph used to rank such a chunk with a perfect score of 1.0, and the flat store returned NaN scores that broke the sort. The flat store also rejects vectors with zero dimensions, like the HNSW store already did.
