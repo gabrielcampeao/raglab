@@ -351,3 +351,30 @@ def test_corrective_rag_default_rrf_cache_blank_variants_and_guardrails() -> Non
         CorrectiveRAG(default_pipeline, min_top_score=-0.1)
     with pytest.raises(ValueError):
         CorrectiveRAG(default_pipeline, min_grounded_ratio=1.5)
+
+
+def test_corrective_rag_does_not_cache_relaxed_answer_under_original_filters() -> None:
+    from raglab.cache import SemanticCache
+
+    cache = SemanticCache()
+    pipeline = RAGPipeline(
+        generator=ExtractiveGenerator(min_shared_terms=2, min_overlap_ratio=0.34),
+        cache=cache,
+    )
+    pipeline.ingest(
+        [
+            Document(
+                id="b.md",
+                text="Rotate the signing key with the vault rotate command.",
+                metadata={"tenant": "b"},
+            ),
+            Document(id="a.md", text="Unrelated tenant note.", metadata={"tenant": "a"}),
+        ]
+    )
+    crag = CorrectiveRAG(pipeline, allow_filter_relaxation=True, min_top_score=0.01)
+    question = "How do we rotate the signing key with vault?"
+
+    outcome = crag.ask(question, filters={"tenant": "a"})
+
+    assert outcome.decision == "relaxed_filters"
+    assert cache.lookup(question, filters={"tenant": "a"}) is None

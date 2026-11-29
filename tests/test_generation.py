@@ -192,3 +192,23 @@ def test_extractive_generator_never_slices_single_clause_out_of_fenced_sql() -> 
     assert "FROM ops_kafka_lag_snapshot [1]" not in answer
     if "SELECT partition_id" in answer:
         assert "WHERE consumer_group" in answer
+
+
+def test_urllib_transport_wraps_malformed_upstream_body(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import urllib.request
+
+    from raglab.generation import GenerationError, urllib_transport
+
+    class _Response(io.BytesIO):
+        def __enter__(self) -> "_Response":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda *a, **k: _Response(b"<html>proxy error</html>")
+    )
+    with pytest.raises(GenerationError):
+        urllib_transport("http://upstream/v1", {}, {}, 1.0)

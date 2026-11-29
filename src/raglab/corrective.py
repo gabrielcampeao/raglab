@@ -179,7 +179,7 @@ class CorrectiveRAG:
             steps.append(_record_step("relax_filters", best_probe, None, relaxed))
             last_answer = relaxed
             if self._passes_gate(relaxed):
-                self._cache_verified(question, relaxed, k, filters)
+                self._cache_verified(question, relaxed, k, None)
                 return CorrectiveOutcome(
                     answer=relaxed, decision="relaxed_filters", steps=tuple(steps)
                 )

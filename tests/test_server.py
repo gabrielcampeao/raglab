@@ -201,3 +201,24 @@ def test_stdlib_error_pages_carry_safety_headers() -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def test_http_server_maps_generation_error_to_bad_gateway() -> None:
+    from raglab.generation import GenerationError, Generator
+
+    class _Down(Generator):
+        def generate(self, question: str, prompt: str, results: Any) -> str:
+            raise GenerationError("upstream down")
+
+    pipeline = RAGPipeline(generator=_Down())
+    pipeline.ingest([Document(id="a.md", text="PgBouncer pool_mode transaction.")])
+    server, thread, base = _start(pipeline)
+    try:
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            _json_request(f"{base}/v1/ask", {"question": "pool mode?"})
+        assert exc_info.value.code == 502
+        assert "upstream down" not in exc_info.value.read().decode("utf-8")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

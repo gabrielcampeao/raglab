@@ -8,11 +8,19 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 * `load_directory` skips files inside hidden folders such as `.git` or `.cache` while still loading dotfiles placed in visible folders, and a file that is not valid UTF 8 now raises a `ValueError` naming that file instead of a bare decode error.
 
+### Fixed
+
+* `CorrectiveRAG` no longer caches an answer found after relaxing filters under the original filtered scope. That answer is now stored without filters, so a filtered request can never receive chunks from outside its own filter through the cache.
+* `RAGPipeline.ask` skips the semantic cache when `retrieval_query` differs from `question`, because the cached answer would belong to a different question.
+* `raglab serve` answers 502 instead of 400 when the language model upstream fails, with a fixed message that does not expose the upstream URL or error details. `GenerationError` was being caught by the generic client error branch.
+* `urllib_transport` reports malformed bodies, dropped connections and partial reads as `GenerationError` instead of letting raw decode or socket errors escape.
+
 ### Security
 
 * `strip_invisible_characters` now also removes Unicode tag characters (the ASCII smuggling range from U+E0000 to U+E007F), bidi isolates from U+2066 to U+2069, invisible math operators, variation selectors (U+FE00 to U+FE0F and U+E0100 to U+E01EF), the Arabic letter mark, Hangul fillers, the soft hyphen, the Mongolian vowel separator and DEL. Hidden instructions written with those characters used to reach the prompt untouched.
 * `SemanticCache` takes a new `max_scopes` argument (default 64) and drops the least recently used filter scope once the limit is reached. A cache hit keeps its scope alive. Before this, every distinct filter set sent to `raglab serve` opened a new bucket that was never freed.
 * `raglab serve` rejects `k` values outside 1 to 50 and refuses to start when the default `top_k` is above 50. It closes idle connections after 15 seconds, ignores query strings when routing and sends `nosniff`, `no-store` and `no-referrer` headers on every response, error pages from the standard library included. The idle timeout applies per socket read, so a deployment exposed to untrusted clients should still sit behind a reverse proxy that limits connections. The inspector page also ships a strict Content Security Policy that only allows its own inline script by hash.
+* `ContextSanitizer` applies NFKC normalization before scanning, so fullwidth letters no longer slip past the injection rules. The invisible character filter also covers the combining grapheme joiner, Khmer inherent vowels, Mongolian variation selectors and interlinear annotation marks.
 
 ## [1.0.0] November 27, 2026
 

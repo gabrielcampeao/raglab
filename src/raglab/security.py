@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from raglab.models import Chunk, Document, SearchResult
 
 _INVISIBLE_PATTERN = re.compile(
-    r"[\u00ad\u061c\u115f\u1160\u3164\ufe00-\ufe0f\U000e0100-\U000e01ef\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff"
+    r"[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164"
+    r"\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069"
+    r"\ufe00-\ufe0f\ufeff\ufff9-\ufffb\U000e0100-\U000e01ef"
     r"\x00-\x08\x0b\x0c\x0e-\x1f\x7f\U000e0000-\U000e007f]"
 )
 
@@ -52,6 +55,11 @@ def strip_invisible_characters(text: str) -> str:
     return _INVISIBLE_PATTERN.sub("", text)
 
 
+def normalize_for_scan(text: str) -> str:
+    normalized = unicodedata.normalize("NFKC", strip_invisible_characters(text))
+    return strip_invisible_characters(normalized)
+
+
 class ContextSanitizer:
     def __init__(
         self,
@@ -75,7 +83,7 @@ class ContextSanitizer:
         )
 
     def scan_chunk(self, chunk: Chunk) -> list[SecurityFinding]:
-        cleaned = strip_invisible_characters(chunk.text)
+        cleaned = normalize_for_scan(chunk.text)
         findings: list[SecurityFinding] = []
         for rule_name, pattern in self.rules:
             match = pattern.search(cleaned)
@@ -93,7 +101,7 @@ class ContextSanitizer:
         self._last_findings = []
         sanitized: list[SearchResult] = []
         for item in results:
-            cleaned_text = strip_invisible_characters(item.chunk.text)
+            cleaned_text = normalize_for_scan(item.chunk.text)
             clean_chunk = Chunk(
                 id=item.chunk.id,
                 text=cleaned_text,

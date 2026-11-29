@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import urllib.error
@@ -126,8 +127,13 @@ def urllib_transport(
     request = urllib.request.Request(
         url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST"
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        parsed = json.loads(response.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            parsed = json.loads(response.read().decode("utf-8"))
+    except urllib.error.URLError:
+        raise
+    except (ValueError, OSError, http.client.HTTPException) as error:
+        raise GenerationError(f"Request to {url} returned an unusable response: {error}") from error
     if not isinstance(parsed, dict):
         raise GenerationError("API response must be a JSON object")
     return parsed

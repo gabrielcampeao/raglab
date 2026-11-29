@@ -293,9 +293,12 @@ def create_server(
                         ],
                     },
                 )
+            except GenerationError:
+                self._send_json(
+                    HTTPStatus.BAD_GATEWAY,
+                    {"error": "The language model service is unavailable"},
+                )
             except (ValueError, KeyError, TypeError, RuntimeError, json.JSONDecodeError) as error:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
-            except GenerationError as error:
-                self._send_json(HTTPStatus.BAD_GATEWAY, {"error": str(error)})
 
     return ThreadingHTTPServer((host, port), _Handler)

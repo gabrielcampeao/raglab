@@ -210,7 +210,8 @@ class RAGPipeline:
             raise ValueError("k must be positive")
 
         probe = retrieval_query if retrieval_query is not None else question
-        if use_cache and self.cache is not None and k is None:
+        cacheable = use_cache and self.cache is not None and k is None and probe == question
+        if cacheable and self.cache is not None:
             cached = self.cache.lookup(probe, filters=filters)
             if cached is not None:
                 if self.trace_sink is not None:
@@ -255,7 +256,7 @@ class RAGPipeline:
             grounding=grounding,
             trace=trace,
         )
-        if use_cache and self.cache is not None and k is None:
+        if cacheable and self.cache is not None:
             self.cache.store(probe, answer, filters=filters)
         if self.trace_sink is not None:
             self.trace_sink.record(build_trace_event(answer, filters))
