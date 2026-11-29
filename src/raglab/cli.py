@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections.abc import Callable, Sequence
 
@@ -33,6 +34,7 @@ from raglab.security import ContextSanitizer
 from raglab.server import create_server
 
 PREVIEW_LENGTH = 110
+WRITE_TOKEN_ENV = "RAGLAB_WRITE_TOKEN"
 
 
 def _add_index_options(parser: argparse.ArgumentParser) -> None:
@@ -160,6 +162,11 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--model", default="gpt-4o-mini", help="model name for the openai generator")
     serve.add_argument("--base-url", default=None, help="base URL of an OpenAI compatible API")
     serve.add_argument("--cache", action="store_true", help="enable semantic query caching")
+    serve.add_argument(
+        "--allow-writes",
+        action="store_true",
+        help=f"enable /v1/ingest and /v1/remove, guarded by the {WRITE_TOKEN_ENV} bearer token",
+    )
     serve.set_defaults(handler=_run_serve)
     return parser
 
@@ -311,7 +318,12 @@ def _run_evaluate(args: argparse.Namespace) -> int:
 def _run_serve(args: argparse.Namespace) -> int:
     documents = _load_documents(args.data)
     pipeline = _build_pipeline(args, args.retriever, documents, _build_generator(args))
-    server = create_server(pipeline, host=args.host, port=args.port)
+    write_token = None
+    if args.allow_writes:
+        write_token = os.environ.get(WRITE_TOKEN_ENV, "")
+        if not write_token:
+            raise ValueError(f"--allow-writes needs the {WRITE_TOKEN_ENV} environment variable")
+    server = create_server(pipeline, host=args.host, port=args.port, write_token=write_token)
     raw_host = server.server_address[0]
     bound_host = raw_host.decode("utf-8") if isinstance(raw_host, bytes) else str(raw_host)
     bound_port = server.server_address[1]

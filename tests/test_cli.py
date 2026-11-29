@@ -239,3 +239,39 @@ def test_unreadable_cases_file_is_reported(
 
     assert code == 1
     assert "raglab: error:" in capsys.readouterr().err
+
+
+def test_serve_allow_writes_requires_token_env(
+    examples_data: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("RAGLAB_WRITE_TOKEN", raising=False)
+    code = main(["serve", "--data", str(examples_data), "--port", "0", "--allow-writes"])
+    assert code == 1
+    assert "RAGLAB_WRITE_TOKEN" in capsys.readouterr().err
+
+
+def test_serve_passes_write_token_to_server(
+    examples_data: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import raglab.cli as cli
+
+    captured: dict[str, object] = {}
+
+    class _FakeServer:
+        server_address = ("127.0.0.1", 1)
+
+        def serve_forever(self) -> None:
+            raise KeyboardInterrupt
+
+        def server_close(self) -> None:
+            captured["closed"] = True
+
+    def fake_create_server(*args: object, **kwargs: object) -> _FakeServer:
+        captured.update(kwargs)
+        return _FakeServer()
+
+    monkeypatch.setenv("RAGLAB_WRITE_TOKEN", "a-long-enough-token")
+    monkeypatch.setattr(cli, "create_server", fake_create_server)
+    assert main(["serve", "--data", str(examples_data), "--allow-writes"]) == 0
+    assert captured["write_token"] == "a-long-enough-token"
+    assert captured["closed"] is True

@@ -315,3 +315,111 @@ def test_http_server_answers_500_without_leaking_internal_errors() -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+WRITE_TOKEN = "s3cret-token-for-tests"
+
+
+def _start_writable(pipeline: RAGPipeline) -> tuple[Any, threading.Thread, str]:
+    server = create_server(pipeline, host="127.0.0.1", port=0, write_token=WRITE_TOKEN)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, thread, f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def _post(url: str, payload: Any, token: str | None) -> tuple[int, dict[str, Any]]:
+    headers = {"Content-Type": "application/json"}
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(
+        url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST"
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read().decode("utf-8"))
+
+
+def test_write_routes_are_hidden_without_a_token() -> None:
+    server, thread, base = _start(RAGPipeline())
+    try:
+        status, _ = _post(
+            f"{base}/v1/ingest", {"documents": [{"id": "a", "text": "b"}]}, WRITE_TOKEN
+        )
+        assert status == 404
+        status, _ = _post(f"{base}/v1/remove", {"document_ids": ["a"]}, WRITE_TOKEN)
+        assert status == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_write_routes_ingest_and_remove_with_a_valid_token() -> None:
+    pipeline = RAGPipeline(cache=SemanticCache())
+    server, thread, base = _start_writable(pipeline)
+    try:
+        doc = {"id": "refunds.md", "text": "Refunds over five hundred dollars need approval."}
+        for token in (None, "wrong-token-of-enough-length", WRITE_TOKEN + "x"):
+            status, body = _post(f"{base}/v1/ingest", {"documents": [doc]}, token)
+            assert status == 401
+            assert body == {"error": "Missing or invalid bearer token"}
+        assert pipeline.chunks == ()
+
+        status, body = _post(
+            f"{base}/v1/ingest",
+            {"documents": [{**doc, "metadata": {"team": "billing"}}]},
+            WRITE_TOKEN,
+        )
+        assert status == 200
+        assert body == {"chunks_added": 1, "total_chunks": 1}
+        status, body = _post(f"{base}/v1/search", {"query": "refunds approval"}, None)
+        assert body["results"][0]["source"] == "refunds.md"
+
+        status, body = _post(f"{base}/v1/ingest", {"documents": [doc]}, WRITE_TOKEN)
+        assert body == {"chunks_added": 1, "total_chunks": 1}
+
+        status, body = _post(f"{base}/v1/remove", {"document_ids": ["refunds.md"]}, WRITE_TOKEN)
+        assert status == 200
+        assert body == {"chunks_removed": 1, "total_chunks": 0}
+        status, body = _post(f"{base}/v1/search", {"query": "refunds"}, None)
+        assert status == 400
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+@pytest.mark.parametrize(
+    ("route", "payload"),
+    [
+        ("/v1/ingest", {}),
+        ("/v1/ingest", {"documents": []}),
+        ("/v1/ingest", {"documents": [{"id": "", "text": "x"}]}),
+        ("/v1/ingest", {"documents": [{"id": "a", "text": "   "}]}),
+        ("/v1/ingest", {"documents": [{"id": "a", "text": "x", "metadata": {"k": 1}}]}),
+        ("/v1/ingest", {"documents": [{"id": "a", "text": "x"}, {"id": "a", "text": "y"}]}),
+        ("/v1/ingest", {"documents": [{"id": str(n), "text": "x"} for n in range(101)]}),
+        ("/v1/ingest", {"documents": ["text"]}),
+        ("/v1/remove", {"document_ids": []}),
+        ("/v1/remove", {"document_ids": [1]}),
+    ],
+)
+def test_write_routes_reject_malformed_bodies(route: str, payload: dict[str, Any]) -> None:
+    pipeline = RAGPipeline()
+    server, thread, base = _start_writable(pipeline)
+    try:
+        status, body = _post(f"{base}{route}", payload, WRITE_TOKEN)
+        assert status == 400
+        assert "error" in body
+        assert pipeline.chunks == ()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_create_server_rejects_short_write_token() -> None:
+    with pytest.raises(ValueError, match="write_token"):
+        create_server(RAGPipeline(), port=0, write_token="short")

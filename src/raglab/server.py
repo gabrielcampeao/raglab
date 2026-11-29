@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import hmac
 import json
 import socket
 import sys
@@ -15,6 +16,7 @@ from typing import Any
 
 from raglab._version import __version__
 from raglab.generation import GenerationError
+from raglab.models import Document
 from raglab.pipeline import RAGPipeline
 
 MAX_BODY_BYTES = 262_144
@@ -23,6 +25,9 @@ REQUEST_TIMEOUT_SECONDS = 15.0
 BODY_DEADLINE_SECONDS = 30.0
 HEADER_DEADLINE_SECONDS = 20.0
 MAX_CONNECTIONS = 64
+MAX_DOCUMENTS_PER_REQUEST = 100
+MIN_WRITE_TOKEN_LENGTH = 16
+WRITE_ROUTES = ("/v1/ingest", "/v1/remove")
 
 INSPECTOR_HTML = "\n".join(
     [
@@ -180,6 +185,44 @@ def _require_text(body: dict[str, Any], field: str) -> str:
     return value
 
 
+def _parse_documents(raw: Any) -> list[Document]:
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("'documents' must be a non empty list")
+    if len(raw) > MAX_DOCUMENTS_PER_REQUEST:
+        raise ValueError(f"'documents' accepts at most {MAX_DOCUMENTS_PER_REQUEST} items")
+    parsed: list[Document] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError("Each document must be a JSON object")
+        doc_id = item.get("id")
+        text = item.get("text")
+        if not isinstance(doc_id, str) or not doc_id.strip():
+            raise ValueError("Each document needs a non empty string 'id'")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError(f"Document '{doc_id}' needs a non empty string 'text'")
+        if doc_id in seen:
+            raise ValueError(f"Document '{doc_id}' appears more than once")
+        seen.add(doc_id)
+        metadata = item.get("metadata", {})
+        if not isinstance(metadata, dict) or not all(
+            isinstance(key, str) and isinstance(val, str) for key, val in metadata.items()
+        ):
+            raise ValueError(f"Document '{doc_id}' metadata must map strings to strings")
+        parsed.append(Document(id=doc_id, text=text.strip(), metadata=dict(metadata)))
+    return parsed
+
+
+def _parse_document_ids(raw: Any) -> list[str]:
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("'document_ids' must be a non empty list")
+    if len(raw) > MAX_DOCUMENTS_PER_REQUEST:
+        raise ValueError(f"'document_ids' accepts at most {MAX_DOCUMENTS_PER_REQUEST} items")
+    if not all(isinstance(item, str) for item in raw):
+        raise ValueError("'document_ids' must contain only strings")
+    return list(raw)
+
+
 _BUSY_BODY = b'{"error": "Server is too busy"}'
 _BUSY_RESPONSE = (
     b"HTTP/1.1 503 Service Unavailable\r\n"
@@ -232,11 +275,15 @@ def create_server(
     port: int = 8000,
     *,
     max_connections: int = MAX_CONNECTIONS,
+    write_token: str | None = None,
 ) -> ThreadingHTTPServer:
     if pipeline.top_k > MAX_K:
         raise ValueError(f"top_k must be at most {MAX_K} when serving over HTTP")
     if max_connections <= 0:
         raise ValueError("max_connections must be positive")
+    if write_token is not None and len(write_token) < MIN_WRITE_TOKEN_LENGTH:
+        raise ValueError(f"write_token must have at least {MIN_WRITE_TOKEN_LENGTH} characters")
+    expected_auth = f"Bearer {write_token}".encode() if write_token is not None else None
     lock = threading.Lock()
 
     class _Handler(BaseHTTPRequestHandler):
@@ -330,11 +377,45 @@ def create_server(
                 return
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
+        def _authorized(self) -> bool:
+            if expected_auth is None:
+                return False
+            supplied = self.headers.get("Authorization", "").encode("utf-8", "replace")
+            return hmac.compare_digest(supplied, expected_auth)
+
+        def _handle_write(self) -> None:
+            body = self._read_json()
+            with lock:
+                if self.route == "/v1/ingest":
+                    added = pipeline.ingest(_parse_documents(body.get("documents")))
+                    result = {"chunks_added": added}
+                else:
+                    removed = pipeline.remove(_parse_document_ids(body.get("document_ids")))
+                    result = {"chunks_removed": removed}
+                total = len(pipeline.chunks)
+            self._send_json(HTTPStatus.OK, {**result, "total_chunks": total})
+
         def do_POST(self) -> None:
-            if self.route not in ("/v1/search", "/v1/ask"):
+            writes_enabled = expected_auth is not None
+            if self.route in WRITE_ROUTES and writes_enabled:
+                if not self._authorized():
+                    self._stop_watchdog()
+                    raw = json.dumps({"error": "Missing or invalid bearer token"}).encode()
+                    self.send_response(HTTPStatus.UNAUTHORIZED)
+                    self._send_common_headers("application/json; charset=utf-8", len(raw))
+                    self.send_header("WWW-Authenticate", 'Bearer realm="raglab"')
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    self.close_connection = True
+                    return
+            elif self.route not in ("/v1/search", "/v1/ask"):
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
                 return
             try:
+                if self.route in WRITE_ROUTES:
+                    self._handle_write()
+                    return
                 body = self._read_json()
                 filters = _parse_filters(body.get("filters"))
                 k_val = _parse_k(body.get("k"))
