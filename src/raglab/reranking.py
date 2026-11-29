@@ -1,3 +1,5 @@
+"""Rerankers and diversity selection."""
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -28,14 +30,29 @@ def _jaccard(first: set[str], second: set[str]) -> float:
 
 
 class Reranker(ABC):
+    """Base class that reorders retrieved candidates for a query."""
+
     @abstractmethod
     def rerank(
         self, query: str, results: Sequence[SearchResult], k: int | None = None
     ) -> list[SearchResult]:
+        """Return the candidates reordered by relevance, truncated to ``k`` when given."""
         raise NotImplementedError
 
 
 class CrossTermReranker(Reranker):
+    """Dependency free reranker based on query term evidence.
+
+    Rewards query term coverage, adjacent term matches, proximity and section heading
+    matches, blended with the original retrieval rank.
+
+    Args:
+        prior_weight: Weight of the original retrieval rank.
+        coverage_weight: Weight of the share of query terms present.
+        bigram_weight: Weight of query word pairs found adjacent in the chunk.
+        section_weight: Weight of matches in the section heading.
+    """
+
     def __init__(
         self,
         *,
@@ -98,6 +115,13 @@ class CrossTermReranker(Reranker):
 def diversify_mmr(
     results: Sequence[SearchResult], k: int, lambda_weight: float = 0.75
 ) -> list[SearchResult]:
+    """Select ``k`` results with maximal marginal relevance.
+
+    Args:
+        results: Candidates in relevance order.
+        k: Number to keep.
+        lambda_weight: 1.0 keeps pure relevance, 0.0 maximizes diversity.
+    """
     if k <= 0:
         raise ValueError("k must be positive")
     if not 0.0 <= lambda_weight <= 1.0:

@@ -1,3 +1,5 @@
+"""Citation and grounding checks for generated answers."""
+
 from __future__ import annotations
 
 import re
@@ -18,6 +20,17 @@ _ABSTENTION_PATTERN = re.compile(
 
 @dataclass(frozen=True)
 class GroundingReport:
+    """Result of :func:`verify_answer`.
+
+    Attributes:
+        abstained: The answer declined to answer.
+        cited_indices: Source numbers cited in the answer.
+        invalid_citations: Cited numbers with no matching source.
+        grounded_sentences: Sentences supported by word overlap with the sources.
+        total_sentences: Sentences checked.
+        grounded_ratio: ``grounded_sentences / total_sentences``.
+    """
+
     abstained: bool
     cited_indices: tuple[int, ...]
     invalid_citations: tuple[int, ...]
@@ -27,6 +40,9 @@ class GroundingReport:
 
     @property
     def is_verified(self) -> bool:
+        """True for a clean abstention, or when at least half the sentences are grounded
+        and no citation points outside the sources.
+        """
         if self.invalid_citations:
             return False
         return self.abstained or (self.total_sentences > 0 and self.grounded_ratio >= 0.5)
@@ -90,6 +106,15 @@ def verify_answer(
     *,
     min_sentence_support: float = 0.4,
 ) -> GroundingReport:
+    """Check that an answer is supported by its sources.
+
+    This measures word overlap, not semantic entailment.
+
+    Args:
+        answer_text: Generated answer.
+        sources: Sources the answer was generated from, in citation order.
+        min_sentence_support: Share of a sentence's content words that must appear in a source.
+    """
     stripped = answer_text.strip()
     lowered = stripped.lower()
     cited_indices = _unique_ints(_CITATION_PATTERN.findall(stripped))

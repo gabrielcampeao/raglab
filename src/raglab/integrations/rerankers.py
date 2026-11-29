@@ -1,3 +1,5 @@
+"""Rerankers backed by remote APIs."""
+
 from __future__ import annotations
 
 import os
@@ -13,6 +15,16 @@ DEFAULT_RERANK_URL = "https://api.cohere.com/v2"
 
 
 class CohereCompatibleReranker(Reranker):
+    """Rerank with a Cohere compatible ``/rerank`` API.
+
+    Args:
+        model: Rerank model name.
+        base_url: Defaults to ``RERANK_BASE_URL`` or the Cohere endpoint.
+        api_key: Defaults to ``COHERE_API_KEY``.
+        timeout: Request timeout in seconds.
+        transport: Replace the HTTP call, mainly for tests.
+    """
+
     def __init__(
         self,
         model: str = "rerank-v3.5",

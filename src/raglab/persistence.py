@@ -1,3 +1,5 @@
+"""Validated JSON index files."""
+
 from __future__ import annotations
 
 import json
@@ -10,6 +12,8 @@ from raglab.models import Chunk
 
 
 class IndexFileError(ValueError):
+    """Raised when an index file is malformed. Subclass of ``ValueError``."""
+
     pass
 
 

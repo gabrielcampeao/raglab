@@ -1,3 +1,5 @@
+"""Multi turn conversations over a pipeline."""
+
 from __future__ import annotations
 
 import re
@@ -33,6 +35,8 @@ _GENERIC_QUERY_WORDS = frozenset(
 
 @dataclass(frozen=True)
 class ConversationTurn:
+    """One question, its standalone rewrite and the answer."""
+
     user_question: str
     standalone_query: str
     answer: Answer
@@ -57,6 +61,7 @@ def _anchor_terms(turn: ConversationTurn) -> str:
 
 
 def condense_follow_up(question: str, history: Sequence[ConversationTurn]) -> str:
+    """Rewrite a follow up question into a standalone query using the history."""
     clean = question.strip()
     if not clean or not history:
         return clean
@@ -72,6 +77,13 @@ def condense_follow_up(question: str, history: Sequence[ConversationTurn]) -> st
 
 
 class ConversationalRAG:
+    """Keep conversation history and condense follow ups before asking the pipeline.
+
+    Args:
+        pipeline: Pipeline that answers each standalone query.
+        max_history: Turns kept for condensing.
+    """
+
     def __init__(self, pipeline: RAGPipeline, *, max_history: int = 6) -> None:
         if max_history <= 0:
             raise ValueError("max_history must be positive")
@@ -81,9 +93,11 @@ class ConversationalRAG:
 
     @property
     def turns(self) -> tuple[ConversationTurn, ...]:
+        """Turns kept in history, oldest first."""
         return tuple(self._turns)
 
     def reset(self) -> None:
+        """Forget the history."""
         self._turns.clear()
 
     def ask(
@@ -93,6 +107,7 @@ class ConversationalRAG:
         *,
         filters: MetadataFilter | None = None,
     ) -> ConversationTurn:
+        """Condense ``question`` with the history, answer it and record the turn."""
         recent = self._turns[-self.max_history :]
         standalone = condense_follow_up(question, recent)
         answer = self.pipeline.ask(

@@ -1,3 +1,5 @@
+"""Answer generators."""
+
 from __future__ import annotations
 
 import http.client
@@ -29,12 +31,17 @@ MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 
 class GenerationError(RuntimeError):
+    """Raised when a language model or embedding service fails or returns malformed data."""
+
     pass
 
 
 class Generator(ABC):
+    """Base class that writes an answer from a prompt and its sources."""
+
     @abstractmethod
     def generate(self, question: str, prompt: str, results: Sequence[SearchResult]) -> str:
+        """Return the answer text for ``question`` given the built ``prompt`` and ``results``."""
         raise NotImplementedError
 
 
@@ -76,6 +83,16 @@ def _candidate_units(text: str) -> list[str]:
 
 
 class ExtractiveGenerator(Generator):
+    """Answer by quoting the best matching source sentences with citations.
+
+    Needs no model. Abstains when no sentence shares enough terms with the question.
+
+    Args:
+        max_sentences: Maximum sentences quoted.
+        min_shared_terms: Minimum query terms a sentence must contain.
+        min_overlap_ratio: Minimum share of query terms a sentence must contain.
+    """
+
     def __init__(
         self,
         max_sentences: int = 2,
@@ -146,6 +163,17 @@ def urllib_transport(
 
 
 class OpenAICompatibleGenerator(Generator):
+    """Generate answers with any OpenAI compatible chat completions API.
+
+    Args:
+        model: Model name sent to the API.
+        base_url: API root. Defaults to ``OPENAI_BASE_URL`` or the OpenAI endpoint.
+        api_key: Defaults to ``OPENAI_API_KEY``.
+        temperature: Sampling temperature.
+        timeout: Request timeout in seconds.
+        system_prompt: System message sent before the RAG prompt.
+    """
+
     def __init__(
         self,
         model: str,
@@ -168,6 +196,7 @@ class OpenAICompatibleGenerator(Generator):
         self._transport = transport or urllib_transport
 
     def build_payload(self, prompt: str) -> dict[str, Any]:
+        """Return the JSON body sent to ``/chat/completions`` for ``prompt``."""
         return {
             "model": self.model,
             "temperature": self.temperature,

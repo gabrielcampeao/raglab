@@ -1,3 +1,5 @@
+"""Entity graph retrieval for multi hop questions."""
+
 from __future__ import annotations
 
 import math
@@ -157,6 +159,7 @@ def _normalize_entity(raw: str) -> str:
 
 
 def extract_entities(text: str) -> list[str]:
+    """Extract lowercased entities: backticked code, identifiers, acronyms and capitalized names."""
     found: list[str] = []
     seen: set[str] = set()
 
@@ -181,6 +184,8 @@ def extract_entities(text: str) -> list[str]:
 
 
 class KnowledgeGraph:
+    """Entity co occurrence graph linking chunks that mention the same entities."""
+
     def __init__(self) -> None:
         self._entity_chunks: dict[str, set[str]] = {}
         self._chunk_entities: dict[str, tuple[str, ...]] = {}
@@ -188,6 +193,7 @@ class KnowledgeGraph:
 
     @property
     def entities(self) -> tuple[str, ...]:
+        """All entities in sorted order."""
         return tuple(sorted(self._entity_chunks))
 
     def _remove_chunk(self, chunk_id: str) -> None:
@@ -217,6 +223,7 @@ class KnowledgeGraph:
                     self._adjacency.pop(entity, None)
 
     def add_chunk(self, chunk_id: str, entities: Sequence[str]) -> None:
+        """Register a chunk and connect the entities it mentions."""
         if chunk_id in self._chunk_entities:
             self._remove_chunk(chunk_id)
         unique = tuple(
@@ -232,9 +239,11 @@ class KnowledgeGraph:
                 self._adjacency[right][left] = self._adjacency[right].get(left, 0.0) + 1.0
 
     def chunk_entities(self, chunk_id: str) -> tuple[str, ...]:
+        """Entities mentioned by a chunk."""
         return self._chunk_entities.get(chunk_id, ())
 
     def neighbors(self, entity: str) -> tuple[str, ...]:
+        """Entities that co occur with ``entity``."""
         edges = self._adjacency.get(_normalize_entity(entity), {})
         ordered = sorted(edges.items(), key=lambda pair: (-pair[1], pair[0]))
         return tuple(neighbor for neighbor, _ in ordered)
@@ -246,6 +255,7 @@ class KnowledgeGraph:
         hops: int = 2,
         decay: float = 0.45,
     ) -> dict[str, float]:
+        """Spread activation from ``seeds`` for ``hops`` steps, multiplying by ``decay`` per hop."""
         if hops < 0:
             raise ValueError("hops cannot be negative")
         if not 0.0 <= decay <= 1.0:
@@ -279,6 +289,13 @@ class KnowledgeGraph:
 
 
 class EntityGraphRetriever(Retriever):
+    """Rank chunks by entity overlap with the query, then expand through the entity graph.
+
+    Args:
+        hops: Graph steps explored from the query entities.
+        decay: Score multiplier per hop.
+    """
+
     def __init__(self, *, hops: int = 2, decay: float = 0.45) -> None:
         if hops < 0:
             raise ValueError("hops cannot be negative")

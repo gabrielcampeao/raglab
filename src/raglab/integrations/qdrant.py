@@ -1,3 +1,5 @@
+"""Qdrant vector store adapter."""
+
 from __future__ import annotations
 
 import uuid
@@ -22,6 +24,17 @@ def _load_qdrant_modules() -> tuple[Any, Any]:
 
 
 class QdrantVectorStore(VectorStore):
+    """Store vectors in Qdrant. Requires the ``qdrant`` extra.
+
+    Args:
+        collection_name: Collection to use, created on first add.
+        client: Existing ``QdrantClient``. Overrides the connection arguments.
+        url: Server URL.
+        api_key: Server API key.
+        path: Local on disk storage folder.
+        location: ``':memory:'`` for an in process instance.
+    """
+
     def __init__(
         self,
         collection_name: str = "raglab_chunks",

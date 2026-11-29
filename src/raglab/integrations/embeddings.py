@@ -1,3 +1,5 @@
+"""Embedders backed by remote APIs."""
+
 from __future__ import annotations
 
 import os
@@ -13,6 +15,17 @@ DEFAULT_OLLAMA_URL = "http://localhost:11434"
 
 
 class OpenAIEmbedder(Embedder):
+    """Embed with any OpenAI compatible ``/embeddings`` API.
+
+    Args:
+        model: Embedding model name.
+        base_url: Defaults to ``OPENAI_BASE_URL`` or the OpenAI endpoint.
+        api_key: Defaults to ``OPENAI_API_KEY``.
+        dimensions: Requested vector width, for models that support it.
+        timeout: Request timeout in seconds.
+        transport: Replace the HTTP call, mainly for tests.
+    """
+
     def __init__(
         self,
         model: str = "text-embedding-3-small",
@@ -54,6 +67,15 @@ class OpenAIEmbedder(Embedder):
 
 
 class OllamaEmbedder(Embedder):
+    """Embed with a local Ollama server.
+
+    Args:
+        model: Ollama embedding model.
+        base_url: Defaults to ``OLLAMA_HOST`` or ``http://localhost:11434``.
+        timeout: Request timeout in seconds.
+        transport: Replace the HTTP call, mainly for tests.
+    """
+
     def __init__(
         self,
         model: str = "nomic-embed-text",

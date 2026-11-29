@@ -1,3 +1,5 @@
+"""Lexical, dense and hybrid retrievers."""
+
 from __future__ import annotations
 
 import math
@@ -31,24 +33,43 @@ def _searchable_text(chunk: Chunk) -> str:
 
 
 def matches_filters(chunk: Chunk, filters: MetadataFilter | None) -> bool:
+    """Return whether every filter key exists in the chunk metadata with an equal value."""
     if not filters:
         return True
     return all(chunk.metadata.get(key) == value for key, value in filters.items())
 
 
 class Retriever(ABC):
+    """Base class for anything that indexes chunks and ranks them for a query."""
+
     @abstractmethod
     def index(self, chunks: Iterable[Chunk]) -> None:
+        """Replace the indexed corpus with ``chunks``."""
         raise NotImplementedError
 
     @abstractmethod
     def retrieve(
         self, query: str, k: int = 3, *, filters: MetadataFilter | None = None
     ) -> list[SearchResult]:
+        """Return up to ``k`` chunks ranked for ``query``.
+
+        Args:
+            query: Natural language query.
+            k: Number of results, must be positive.
+            filters: Exact match metadata filters applied before ranking is truncated.
+        """
         raise NotImplementedError
 
 
 class DenseRetriever(Retriever):
+    """Embed chunks and search them in a :class:`VectorStore`.
+
+    Args:
+        embedder: Defaults to :class:`HashingEmbedder`.
+        store: Defaults to :class:`InMemoryVectorStore`.
+        min_score: Drop results scoring below this cosine similarity.
+    """
+
     def __init__(
         self,
         embedder: Embedder | None = None,
@@ -82,6 +103,13 @@ class DenseRetriever(Retriever):
 
 
 class BM25Retriever(Retriever):
+    """Okapi BM25 lexical ranking.
+
+    Args:
+        k1: Term frequency saturation.
+        b: Document length normalization, from 0 to 1.
+    """
+
     def __init__(self, k1: float = 1.5, b: float = 0.75) -> None:
         if k1 < 0:
             raise ValueError("k1 cannot be negative")
@@ -112,6 +140,7 @@ class BM25Retriever(Retriever):
         }
 
     def score(self, query_terms: Sequence[str], position: int) -> float:
+        """BM25 score of the chunk at ``position`` for already tokenized query terms."""
         if self._average_length == 0:
             return 0.0
         frequencies = self._term_frequencies[position]
@@ -141,6 +170,14 @@ class BM25Retriever(Retriever):
 
 
 class HybridRetriever(Retriever):
+    """Fuse several retrievers with reciprocal rank fusion.
+
+    Args:
+        retrievers: Defaults to a dense retriever plus BM25.
+        rrf_k: RRF smoothing constant. Larger values flatten rank differences.
+        candidate_pool: Results taken from each retriever before fusion.
+    """
+
     def __init__(
         self,
         retrievers: Sequence[Retriever] | None = None,
@@ -195,6 +232,7 @@ _FACTORIES: dict[str, Callable[[], Retriever]] = {
 
 
 def create_retriever(name: str) -> Retriever:
+    """Build a retriever by name. Valid names are listed in ``RETRIEVER_NAMES``."""
     factory = _FACTORIES.get(name)
     if factory is None:
         raise ValueError(f"Unknown retriever '{name}'. Choose one of: {', '.join(RETRIEVER_NAMES)}")

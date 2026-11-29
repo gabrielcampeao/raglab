@@ -1,3 +1,5 @@
+"""The end to end retrieval augmented generation pipeline."""
+
 from __future__ import annotations
 
 import time
@@ -39,6 +41,8 @@ INDEX_VERSION = 1
 
 @dataclass(frozen=True)
 class PipelineTrace:
+    """Timing and size measurements for one :meth:`RAGPipeline.ask` call."""
+
     retrieval_ms: float
     rerank_ms: float
     generation_ms: float
@@ -52,6 +56,8 @@ class PipelineTrace:
 
 @dataclass(frozen=True)
 class Answer:
+    """Result of :meth:`RAGPipeline.ask`: the text, its sources, the prompt and checks."""
+
     question: str
     text: str
     sources: tuple[SearchResult, ...]
@@ -61,6 +67,26 @@ class Answer:
 
 
 class RAGPipeline:
+    """Chunk, index, retrieve, rerank and answer with grounding checks.
+
+    Args:
+        retriever: Defaults to :class:`HybridRetriever`.
+        generator: Defaults to :class:`ExtractiveGenerator`.
+        reranker: Optional second stage reranker over the candidate pool.
+        sanitizer: Cleans documents on ingest and results before prompting.
+        cache: Optional :class:`SemanticCache`, cleared on every corpus change.
+        trace_sink: Receives a :class:`TraceEvent` per answer.
+        candidate_pool: Candidates retrieved before reranking.
+        mmr_lambda: Enables MMR diversity selection when set.
+        max_context_tokens: Token budget for the context block.
+        reorder_context: Apply :func:`reorder_lost_in_middle`.
+        markdown_aware: Chunk with :func:`chunk_markdown_documents`.
+        max_chars: Maximum characters per chunk.
+        overlap: Sentences repeated between neighboring chunks.
+        top_k: Default number of sources per answer.
+        template: Prompt template with ``{context}`` and ``{question}``.
+    """
+
     def __init__(
         self,
         retriever: Retriever | None = None,
@@ -111,9 +137,17 @@ class RAGPipeline:
 
     @property
     def chunks(self) -> tuple[Chunk, ...]:
+        """Every indexed chunk, in ingest order."""
         return tuple(self._chunks)
 
     def ingest(self, documents: Iterable[Document]) -> int:
+        """Chunk and index documents.
+
+        A document whose id is already indexed replaces its old chunks.
+
+        Returns:
+            Number of chunks created from these documents.
+        """
         cleaned_docs = (
             [self.sanitizer.clean_document(doc) for doc in documents]
             if self.sanitizer is not None
@@ -134,6 +168,17 @@ class RAGPipeline:
         return len(new_chunks)
 
     def remove(self, document_ids: Iterable[str]) -> int:
+        """Drop every chunk of the given document ids.
+
+        Args:
+            document_ids: Ids to remove. Unknown ids are ignored.
+
+        Returns:
+            Number of chunks removed.
+
+        Raises:
+            TypeError: If a single string is passed instead of a collection.
+        """
         if isinstance(document_ids, str):
             raise TypeError("remove expects a list of document ids, not a single string")
         targets = set(document_ids)
@@ -148,6 +193,7 @@ class RAGPipeline:
         return removed
 
     def save_index(self, path: str | Path) -> None:
+        """Write every chunk to ``path`` as JSON, atomically."""
         write_json_atomic(
             path,
             {
@@ -158,6 +204,14 @@ class RAGPipeline:
         )
 
     def load_index(self, path: str | Path) -> int:
+        """Replace the corpus with the chunks saved at ``path`` and rebuild the indexes.
+
+        Returns:
+            Number of chunks loaded.
+
+        Raises:
+            IndexFileError: If the file is invalid. The pipeline keeps its current corpus.
+        """
         raw = read_json(path, "pipeline index", INDEX_FORMAT, INDEX_VERSION)
         raw_chunks = raw.get("chunks")
         require(isinstance(raw_chunks, list), "pipeline index", "chunks must be a list")
@@ -174,6 +228,7 @@ class RAGPipeline:
         return len(chunks)
 
     def ingest_directory(self, path: str | Path) -> int:
+        """Load a directory with :func:`load_directory` and ingest it."""
         return self.ingest(load_directory(path))
 
     def _select_candidates(
@@ -242,6 +297,11 @@ class RAGPipeline:
         *,
         filters: MetadataFilter | None = None,
     ) -> list[SearchResult]:
+        """Return the ranked sources that :meth:`ask` would use, without generating.
+
+        Raises:
+            RuntimeError: If nothing has been ingested.
+        """
         selected, _, _, _ = self._select_candidates(question, k, filters=filters)
         return selected
 
@@ -254,6 +314,22 @@ class RAGPipeline:
         retrieval_query: str | None = None,
         use_cache: bool = True,
     ) -> Answer:
+        """Answer a question from the indexed corpus.
+
+        Args:
+            question: Question to answer.
+            k: Number of sources, defaults to ``top_k``.
+            filters: Exact match metadata filters.
+            retrieval_query: Search with this text instead of ``question``.
+            use_cache: Set to ``False`` to bypass the semantic cache.
+
+        Returns:
+            The answer with sources, prompt, grounding report and trace.
+
+        Raises:
+            ValueError: If the question is empty.
+            RuntimeError: If nothing has been ingested.
+        """
         if not question.strip():
             raise ValueError("The question must not be empty")
         if not self._chunks:

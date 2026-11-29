@@ -1,3 +1,5 @@
+"""Small to big retrieval: search small chunks, return their parent sections."""
+
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -41,6 +43,7 @@ def build_parent_child_chunks(
     parent_overlap: int = 0,
     markdown_aware: bool = True,
 ) -> tuple[list[Chunk], list[Chunk]]:
+    """Return ``(parents, children)`` where each child holds ``parent_id`` metadata."""
     _validate_hierarchy(parent_max_chars, child_max_chars)
     chunker = chunk_markdown_documents if markdown_aware else chunk_documents
     parents = chunker(documents, max_chars=parent_max_chars, overlap=parent_overlap)
@@ -51,6 +54,16 @@ def build_parent_child_chunks(
 
 
 class ParentChildRetriever(Retriever):
+    """Search small child chunks and return their larger parent chunks.
+
+    Args:
+        retriever: Retriever over the child chunks.
+        parent_max_chars: Maximum parent size.
+        child_max_chars: Maximum child size, smaller than the parent size.
+        markdown_aware: Chunk parents with Markdown structure.
+        child_pool_multiplier: Children fetched per requested parent.
+    """
+
     def __init__(
         self,
         retriever: Retriever,
@@ -71,10 +84,12 @@ class ParentChildRetriever(Retriever):
         self._parents: dict[str, Chunk] = {}
 
     def chunk_parents(self, documents: Iterable[Document]) -> list[Chunk]:
+        """Chunk documents into parent chunks."""
         chunker = chunk_markdown_documents if self.markdown_aware else chunk_documents
         return chunker(documents, max_chars=self.parent_max_chars, overlap=0)
 
     def ingest_documents(self, documents: Iterable[Document]) -> tuple[int, int]:
+        """Chunk and index documents. Returns ``(parent_count, child_count)``."""
         parents, children = build_parent_child_chunks(
             documents,
             parent_max_chars=self.parent_max_chars,

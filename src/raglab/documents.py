@@ -1,3 +1,5 @@
+"""Load plain text and Markdown corpora from disk."""
+
 from __future__ import annotations
 
 import json
@@ -28,6 +30,22 @@ def _load_manifest(root: Path) -> dict[str, dict[str, str]]:
 def load_directory(
     path: str | Path, suffixes: Iterable[str] = SUPPORTED_SUFFIXES
 ) -> list[Document]:
+    """Load every supported file under ``path`` as a :class:`Document`.
+
+    Files inside hidden folders are skipped and empty files are ignored. An optional
+    ``metadata.json`` at the root maps relative paths to extra metadata.
+
+    Args:
+        path: Root directory to scan recursively.
+        suffixes: File extensions to load, matched case insensitively.
+
+    Returns:
+        Documents sorted by relative path, each with ``source`` metadata set.
+
+    Raises:
+        FileNotFoundError: If ``path`` is not a directory.
+        ValueError: If a file is not valid UTF 8 or the manifest is malformed.
+    """
     root = Path(path)
     if not root.is_dir():
         raise FileNotFoundError(f"Directory not found: {root}")

@@ -1,3 +1,5 @@
+"""Defenses against indirect prompt injection in retrieved text."""
+
 from __future__ import annotations
 
 import re
@@ -46,12 +48,15 @@ DEFAULT_INJECTION_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 @dataclass(frozen=True)
 class SecurityFinding:
+    """A suspicious pattern found in a chunk."""
+
     chunk_id: str
     rule: str
     excerpt: str
 
 
 def strip_invisible_characters(text: str) -> str:
+    """Remove zero width, bidirectional control and other invisible Unicode characters."""
     return _INVISIBLE_PATTERN.sub("", text)
 
 
@@ -61,6 +66,13 @@ def normalize_for_scan(text: str) -> str:
 
 
 class ContextSanitizer:
+    """Clean documents and retrieved chunks before they reach the prompt.
+
+    Args:
+        drop_suspicious: Drop chunks that match an injection rule instead of only reporting them.
+        rules: ``(name, pattern)`` pairs checked against each chunk.
+    """
+
     def __init__(
         self,
         *,
@@ -73,9 +85,11 @@ class ContextSanitizer:
 
     @property
     def last_findings(self) -> tuple[SecurityFinding, ...]:
+        """Findings from the most recent :meth:`sanitize_results` call."""
         return tuple(self._last_findings)
 
     def clean_document(self, document: Document) -> Document:
+        """Return the document with invisible characters removed."""
         return Document(
             id=document.id,
             text=strip_invisible_characters(document.text),
@@ -83,6 +97,7 @@ class ContextSanitizer:
         )
 
     def scan_chunk(self, chunk: Chunk) -> list[SecurityFinding]:
+        """Return a finding for every rule that matches the chunk text."""
         cleaned = normalize_for_scan(chunk.text)
         findings: list[SecurityFinding] = []
         for rule_name, pattern in self.rules:
@@ -98,6 +113,7 @@ class ContextSanitizer:
         return findings
 
     def sanitize_results(self, results: Sequence[SearchResult]) -> list[SearchResult]:
+        """Strip invisible characters, then drop or keep flagged results per ``drop_suspicious``."""
         self._last_findings = []
         sanitized: list[SearchResult] = []
         for item in results:

@@ -1,3 +1,5 @@
+"""HTTP API and browser inspector."""
+
 from __future__ import annotations
 
 import base64
@@ -279,6 +281,19 @@ def create_server(
     write_token: str | None = None,
     index_path: str | Path | None = None,
 ) -> ThreadingHTTPServer:
+    """Build a threaded HTTP server for ``pipeline``. Call ``serve_forever`` to run it.
+
+    Args:
+        pipeline: Pipeline served by every route.
+        host: Interface to bind.
+        port: TCP port. 0 picks a free one.
+        max_connections: Concurrent connections before answering 503.
+        write_token: Enables ``/v1/ingest`` and ``/v1/remove`` behind this bearer token.
+        index_path: Save the index here after every successful write.
+
+    Raises:
+        ValueError: If ``top_k`` is too large or the token is shorter than 16 characters.
+    """
     if pipeline.top_k > MAX_K:
         raise ValueError(f"top_k must be at most {MAX_K} when serving over HTTP")
     if max_connections <= 0:

@@ -1,3 +1,5 @@
+"""Semantic answer cache."""
+
 from __future__ import annotations
 
 import time
@@ -28,6 +30,19 @@ def _canonical_scope(filters: MetadataFilter | None) -> ScopeKey:
 
 
 class SemanticCache:
+    """Reuse answers for questions similar to ones already answered.
+
+    Entries are isolated per filter scope, so a filtered request never receives an answer
+    built from another scope.
+
+    Args:
+        embedder: Embeds questions. Defaults to :class:`HashingEmbedder`.
+        similarity_threshold: Minimum cosine similarity for a hit.
+        max_entries: Entries kept per scope, oldest evicted first.
+        max_scopes: Filter scopes kept, least recently used evicted first.
+        ttl_seconds: Entry lifetime, or ``None`` to keep entries until evicted.
+    """
+
     def __init__(
         self,
         embedder: Embedder | None = None,
@@ -53,6 +68,7 @@ class SemanticCache:
         self._buckets: dict[ScopeKey, list[_CacheEntry]] = {}
 
     def clear(self) -> None:
+        """Drop every cached answer."""
         self._buckets.clear()
 
     def _prune_expired(self, scope: ScopeKey, now: float) -> list[_CacheEntry]:
@@ -65,6 +81,7 @@ class SemanticCache:
         return fresh
 
     def lookup(self, question: str, *, filters: MetadataFilter | None = None) -> Answer | None:
+        """Return the cached answer for a similar question in the same scope, or ``None``."""
         start = time.perf_counter()
         query_vector = self.embedder.embed_query(question)
         if norm(query_vector) == 0.0:
@@ -99,6 +116,7 @@ class SemanticCache:
         *,
         filters: MetadataFilter | None = None,
     ) -> None:
+        """Cache ``answer`` for ``question`` under the scope given by ``filters``."""
         query_vector = self.embedder.embed_query(question)
         if norm(query_vector) == 0.0:
             return

@@ -27,7 +27,7 @@ Continuous integration runs the same checks on every push and pull request: `ruf
 
 ## Engineering conventions
 
-* **Zero comments or docstrings in Python files:** Express intent through module boundaries, small functions, and explicit type annotations. `tests/test_code_style.py` fails the build if one slips in.
+* **Docstrings on the public API, no comments anywhere:** Every module and every public class, function and method that users call gets a Google style docstring, and everything exported from `raglab` or `raglab.integrations` must have one. Private helpers carry no docstring and no code carries comments. Express intent through module boundaries, small functions, and explicit type annotations. `tests/test_code_style.py` enforces all three rules.
 * **Zero runtime dependencies:** Keep `dependencies = []` in `pyproject.toml`. External model integrations belong behind optional adapters using the standard library or user supplied callables.
 * **Test driven changes:** Every new feature or bug fix starts with a failing test in `tests/`. If benchmark numbers change, rerun `python scripts/generate_charts.py` so `benchmark_results.json` and `docs/assets/*.svg` stay synchronized.
 

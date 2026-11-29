@@ -1,3 +1,5 @@
+"""Structured traces for each answered question."""
+
 from __future__ import annotations
 
 import json
@@ -15,6 +17,8 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class TraceEvent:
+    """One audit record for an answered question."""
+
     timestamp: str
     question: str
     filters: dict[str, str]
@@ -27,6 +31,7 @@ class TraceEvent:
     sources: tuple[str, ...]
 
     def to_dict(self) -> dict[str, Any]:
+        """Return the event as a JSON serializable dict."""
         return {
             "timestamp": self.timestamp,
             "question": self.question,
@@ -57,12 +62,17 @@ def build_trace_event(answer: Answer, filters: MetadataFilter | None = None) -> 
 
 
 class TraceSink(ABC):
+    """Base class that receives a :class:`TraceEvent` after each answer."""
+
     @abstractmethod
     def record(self, event: TraceEvent) -> None:
+        """Store or forward one event."""
         raise NotImplementedError
 
 
 class InMemoryTraceSink(TraceSink):
+    """Keep events in a list, handy for tests."""
+
     def __init__(self) -> None:
         self.events: list[TraceEvent] = []
 
@@ -71,6 +81,8 @@ class InMemoryTraceSink(TraceSink):
 
 
 class JsonlTraceSink(TraceSink):
+    """Append each event as one JSON line to ``path``."""
+
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
 

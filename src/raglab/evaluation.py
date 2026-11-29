@@ -1,3 +1,5 @@
+"""Retrieval and end to end evaluation."""
+
 from __future__ import annotations
 
 import inspect
@@ -18,6 +20,8 @@ RetrieveFunction = Callable[..., Sequence[SearchResult]]
 
 @dataclass(frozen=True)
 class EvalCase:
+    """One labeled question with its relevant sources."""
+
     question: str
     relevant_sources: tuple[str, ...]
     category: str = "general"
@@ -26,11 +30,14 @@ class EvalCase:
 
     @property
     def filter_map(self) -> dict[str, str]:
+        """Filters as a dict."""
         return dict(self.filters)
 
 
 @dataclass(frozen=True)
 class RetrievalReport:
+    """Hit rate, MRR, recall, nDCG and precision at ``k``."""
+
     k: int
     cases: int
     hit_rate: float
@@ -42,6 +49,8 @@ class RetrievalReport:
 
 @dataclass(frozen=True)
 class EndToEndReport:
+    """Retrieval metrics plus grounding, abstention accuracy and latency."""
+
     cases: int
     answerable_cases: int
     unanswerable_cases: int
@@ -114,6 +123,7 @@ def _score_ranked_sources(
 def evaluate_retrieval(
     retrieve: RetrieveFunction, cases: Iterable[EvalCase], k: int = 3
 ) -> RetrievalReport:
+    """Score a retrieve function over the answerable cases."""
     if k <= 0:
         raise ValueError("k must be positive")
     answerable = [case for case in cases if case.answerable]
@@ -136,6 +146,7 @@ def evaluate_retrieval(
 def evaluate_by_category(
     retrieve: RetrieveFunction, cases: Iterable[EvalCase], k: int = 3
 ) -> dict[str, RetrievalReport]:
+    """Run :func:`evaluate_retrieval` per case category."""
     if k <= 0:
         raise ValueError("k must be positive")
     buckets: dict[str, list[EvalCase]] = {}
@@ -151,6 +162,7 @@ def evaluate_by_category(
 def evaluate_pipeline(
     pipeline: RAGPipeline, cases: Iterable[EvalCase], k: int = 3
 ) -> EndToEndReport:
+    """Answer every case and report retrieval, grounding and abstention metrics."""
     if k <= 0:
         raise ValueError("k must be positive")
     case_list = list(cases)
@@ -213,6 +225,11 @@ def _parse_filters(raw: Any, index: int) -> tuple[tuple[str, str], ...]:
 
 
 def load_cases(path: str | Path) -> list[EvalCase]:
+    """Load evaluation cases from a JSON file.
+
+    Raises:
+        ValueError: If any case is malformed.
+    """
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(raw, list):
         raise ValueError("The evaluation file must contain a JSON list")

@@ -1,3 +1,5 @@
+"""Dependency free text embedders."""
+
 from __future__ import annotations
 
 import hashlib
@@ -23,18 +25,36 @@ def _log_weight(count: int) -> float:
 
 
 class Embedder(ABC):
+    """Base class that turns text into dense vectors.
+
+    Subclasses implement :meth:`embed`. Embedders that learn corpus statistics override
+    :meth:`fit`, which :class:`DenseRetriever` calls before indexing.
+    """
+
     def fit(self, texts: Sequence[str]) -> Embedder:
+        """Learn corpus statistics. The default does nothing and returns ``self``."""
         return self
 
     @abstractmethod
     def embed(self, texts: Sequence[str]) -> list[Vector]:
+        """Return one vector per input text, all with the same width."""
         raise NotImplementedError
 
     def embed_query(self, text: str) -> Vector:
+        """Embed a single search query. Override when queries need a prefix or another model."""
         return self.embed([text])[0]
 
 
 class HashingEmbedder(Embedder):
+    """Stateless lexical embedder based on the hashing trick.
+
+    Fast and needs no fitting, but only matches shared words, not synonyms.
+
+    Args:
+        dimensions: Vector width.
+        use_bigrams: Also hash adjacent word pairs.
+    """
+
     def __init__(self, dimensions: int = 1024, *, use_bigrams: bool = True) -> None:
         if dimensions <= 0:
             raise ValueError("dimensions must be positive")
@@ -60,6 +80,12 @@ class HashingEmbedder(Embedder):
 
 
 class TfidfEmbedder(Embedder):
+    """Lexical TF IDF embedder fitted on the indexed corpus.
+
+    Args:
+        use_bigrams: Add adjacent word pairs to the vocabulary.
+    """
+
     def __init__(self, *, use_bigrams: bool = False) -> None:
         self.use_bigrams = use_bigrams
         self.vocabulary: dict[str, int] = {}

@@ -1,3 +1,5 @@
+"""Query rewriting retrievers: acronym expansion, decomposition and HyDE."""
+
 from __future__ import annotations
 
 import re
@@ -29,12 +31,17 @@ DEFAULT_ACRONYMS: dict[str, str] = {
 
 
 class QueryExpander(ABC):
+    """Base class that turns one query into several variants."""
+
     @abstractmethod
     def expand(self, query: str) -> list[str]:
+        """Return query variants. The original query comes first."""
         raise NotImplementedError
 
 
 class AcronymQueryExpander(QueryExpander):
+    """Add variants with known acronyms expanded, for example ``SLO`` to service level objective."""
+
     def __init__(self, expansions: Mapping[str, str] | None = None) -> None:
         source = DEFAULT_ACRONYMS if expansions is None else expansions
         self.expansions = {key.lower(): value for key, value in source.items()}
@@ -51,6 +58,7 @@ class AcronymQueryExpander(QueryExpander):
 
 
 def decompose_query(query: str) -> list[str]:
+    """Split a compound question into simpler sub questions."""
     clean = query.strip()
     if not clean:
         return []
@@ -70,6 +78,8 @@ def decompose_query(query: str) -> list[str]:
 
 
 class SubQuestionDecomposer(QueryExpander):
+    """Query expander backed by :func:`decompose_query`."""
+
     def expand(self, query: str) -> list[str]:
         parts = decompose_query(query)
         if len(parts) <= 1:
@@ -85,6 +95,15 @@ def _default_hypothesis(question: str) -> str:
 
 
 class HyDERetriever(Retriever):
+    """Hypothetical document embeddings: search with a drafted answer as well as the query.
+
+    Args:
+        retriever: Underlying retriever.
+        hypothesis_builder: Builds the hypothetical passage, for example with an LLM.
+        rrf_k: RRF smoothing constant.
+        candidate_pool: Results taken per search.
+    """
+
     def __init__(
         self,
         retriever: Retriever,
@@ -172,6 +191,16 @@ def _interleave_variants(per_variant: list[list[SearchResult]], k: int) -> list[
 
 
 class MultiQueryRetriever(Retriever):
+    """Retrieve for every query variant and fuse the rankings.
+
+    Args:
+        retriever: Retriever run once per variant.
+        expander: Defaults to :class:`AcronymQueryExpander`.
+        fusion: ``'rrf'`` or ``'interleave'``.
+        rrf_k: RRF smoothing constant.
+        candidate_pool: Results taken per variant.
+    """
+
     def __init__(
         self,
         retriever: Retriever,
@@ -210,6 +239,7 @@ class MultiQueryRetriever(Retriever):
         filters: MetadataFilter | None = None,
         reranker: Reranker | None = None,
     ) -> list[SearchResult]:
+        """Retrieve for each sub question separately, optionally rerank each, then merge."""
         if k <= 0:
             raise ValueError("k must be positive")
         variants = self.expander.expand(query)

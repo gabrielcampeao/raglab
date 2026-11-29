@@ -1,3 +1,5 @@
+"""Chroma vector store adapter."""
+
 from __future__ import annotations
 
 import importlib
@@ -25,6 +27,16 @@ def _create_chroma_client(path: str | None, host: str | None, port: int) -> Any:
 
 
 class ChromaVectorStore(VectorStore):
+    """Store vectors in Chroma. Requires the ``chroma`` extra.
+
+    Args:
+        collection_name: Collection to use with cosine space.
+        client: Existing Chroma client. Overrides the other arguments.
+        path: Folder for a persistent client.
+        host: Host for an HTTP client.
+        port: Port for an HTTP client.
+    """
+
     def __init__(
         self,
         collection_name: str = "raglab_chunks",

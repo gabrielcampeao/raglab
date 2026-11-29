@@ -1,3 +1,5 @@
+"""Sentence and Markdown aware chunkers."""
+
 from __future__ import annotations
 
 import re
@@ -13,15 +15,19 @@ _UNIT_SEPARATOR = "\n"
 
 @dataclass(frozen=True)
 class MarkdownSection:
+    """A Markdown body together with the heading path that scopes it."""
+
     heading_path: tuple[str, ...]
     body: str
 
     @property
     def label(self) -> str:
+        """Heading path joined with ``' > '``, or an empty string at the top level."""
         return " > ".join(self.heading_path)
 
 
 def split_sentences(text: str) -> list[str]:
+    """Split text into sentences after terminal punctuation and at line breaks."""
     return [part.strip() for part in _SENTENCE_BOUNDARY.split(text) if part.strip()]
 
 
@@ -67,6 +73,16 @@ def _pack_units(units: list[str], max_chars: int, overlap: int) -> list[str]:
 
 
 def chunk_text(text: str, max_chars: int = 500, overlap: int = 1) -> list[str]:
+    """Pack sentences into chunks of at most ``max_chars`` characters.
+
+    Args:
+        text: Text to split.
+        max_chars: Upper bound per chunk. A single longer sentence is split on words.
+        overlap: Number of trailing sentences repeated at the start of the next chunk.
+
+    Returns:
+        Chunk texts in order.
+    """
     _validate(max_chars, overlap)
     units: list[str] = []
     for sentence in split_sentences(text):
@@ -78,6 +94,7 @@ def chunk_text(text: str, max_chars: int = 500, overlap: int = 1) -> list[str]:
 
 
 def split_markdown_sections(text: str) -> list[MarkdownSection]:
+    """Split Markdown into sections keyed by their ATX heading path."""
     sections: list[MarkdownSection] = []
     heading_stack: list[tuple[int, str]] = []
     buffer: list[str] = []
@@ -189,6 +206,11 @@ def _section_units(body: str, max_chars: int) -> list[str]:
 
 
 def chunk_markdown(text: str, max_chars: int = 500, overlap: int = 1) -> list[tuple[str, str]]:
+    """Chunk Markdown while keeping headings as context and fenced code blocks intact.
+
+    Returns:
+        ``(section_label, text)`` pairs in document order.
+    """
     _validate(max_chars, overlap)
     results: list[tuple[str, str]] = []
     for section in split_markdown_sections(text):
@@ -201,6 +223,7 @@ def chunk_markdown(text: str, max_chars: int = 500, overlap: int = 1) -> list[tu
 def chunk_documents(
     documents: Iterable[Document], max_chars: int = 500, overlap: int = 1
 ) -> list[Chunk]:
+    """Chunk each document with :func:`chunk_text` and wrap the pieces as :class:`Chunk`."""
     _validate(max_chars, overlap)
     chunks: list[Chunk] = []
     for document in documents:
@@ -220,6 +243,7 @@ def chunk_documents(
 def chunk_markdown_documents(
     documents: Iterable[Document], max_chars: int = 500, overlap: int = 1
 ) -> list[Chunk]:
+    """Chunk documents with :func:`chunk_markdown` and store the heading path in ``section``."""
     _validate(max_chars, overlap)
     chunks: list[Chunk] = []
     for document in documents:

@@ -1,3 +1,5 @@
+"""Corrective RAG: retry weak retrievals before answering."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
@@ -13,6 +15,8 @@ from raglab.verification import verify_answer
 
 @dataclass(frozen=True)
 class CorrectiveStep:
+    """One attempt made by :class:`CorrectiveRAG`."""
+
     action: str
     query: str
     filters: dict[str, str] | None
@@ -23,6 +27,8 @@ class CorrectiveStep:
 
 @dataclass(frozen=True)
 class CorrectiveOutcome:
+    """Final answer, the decision taken and every step tried."""
+
     answer: Answer
     decision: str
     steps: tuple[CorrectiveStep, ...]
@@ -72,6 +78,18 @@ def _rank_attempt(answer: Answer) -> tuple[bool, float]:
 
 
 class CorrectiveRAG:
+    """Grade retrieval and grounding, then rewrite the query or relax filters when weak.
+
+    Abstains when no attempt produces a grounded answer.
+
+    Args:
+        pipeline: Pipeline to query.
+        expander: Query rewriter. Defaults to :class:`AcronymQueryExpander`.
+        min_top_score: Minimum top retrieval score. Defaults to a value suited to the retriever.
+        min_grounded_ratio: Minimum grounded share for an answer to be accepted.
+        allow_filter_relaxation: Retry without filters when a filtered search is weak.
+    """
+
     def __init__(
         self,
         pipeline: RAGPipeline,
@@ -145,6 +163,7 @@ class CorrectiveRAG:
         *,
         filters: MetadataFilter | None = None,
     ) -> CorrectiveOutcome:
+        """Answer with corrective retries and return the full outcome."""
         if self.pipeline.cache is not None and k is None:
             cached = self.pipeline.cache.lookup(question, filters=filters)
             if cached is not None and self._passes_gate(cached):

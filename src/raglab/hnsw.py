@@ -1,3 +1,5 @@
+"""Pure Python HNSW approximate nearest neighbor index."""
+
 from __future__ import annotations
 
 import heapq
@@ -45,6 +47,15 @@ def _cosine_distance(first: Sequence[float], second: Sequence[float]) -> float:
 
 
 class HNSWVectorStore(VectorStore):
+    """Approximate cosine search over a hierarchical navigable small world graph.
+
+    Args:
+        m: Links per node on upper layers. Layer zero keeps ``2 * m``.
+        ef_construction: Beam width while inserting. Higher builds a better graph, slower.
+        ef_search: Beam width while searching. Higher raises recall and latency.
+        seed: Seed for level sampling, so builds are reproducible.
+    """
+
     def __init__(
         self,
         *,
@@ -209,6 +220,7 @@ class HNSWVectorStore(VectorStore):
         self._rng = random.Random(self._seed)
 
     def save(self, path: str | Path) -> None:
+        """Write the whole graph to ``path`` as JSON, atomically."""
         payload = {
             "format": FORMAT_NAME,
             "version": FORMAT_VERSION,
@@ -229,6 +241,11 @@ class HNSWVectorStore(VectorStore):
 
     @classmethod
     def load(cls, path: str | Path) -> HNSWVectorStore:
+        """Load a store written by :meth:`save`.
+
+        Raises:
+            IndexFileError: If the file is not valid JSON or fails any structural check.
+        """
         raw = read_json(path, "HNSW index", FORMAT_NAME, FORMAT_VERSION)
         params = raw.get("params")
         _require(isinstance(params, dict), "params must be an object")

@@ -1,3 +1,5 @@
+"""Vector store interface and the exact in memory implementation."""
+
 from __future__ import annotations
 
 import json
@@ -44,6 +46,8 @@ def _validated_query(query_vector: Sequence[float], expected: int | None) -> lis
 
 
 class VectorStore(ABC):
+    """Base class for vector indexes searched by cosine similarity."""
+
     @abstractmethod
     def __len__(self) -> int:
         raise NotImplementedError
@@ -51,14 +55,21 @@ class VectorStore(ABC):
     @property
     @abstractmethod
     def dimensions(self) -> int | None:
+        """Vector width held by the store, or ``None`` while it is empty."""
         raise NotImplementedError
 
     @abstractmethod
     def add(self, chunks: Iterable[Chunk], vectors: Iterable[Sequence[float]]) -> None:
+        """Add chunks with one vector each.
+
+        Raises:
+            ValueError: On a length mismatch, inconsistent widths or non finite values.
+        """
         raise NotImplementedError
 
     @abstractmethod
     def clear(self) -> None:
+        """Remove every chunk and vector."""
         raise NotImplementedError
 
     @abstractmethod
@@ -69,10 +80,19 @@ class VectorStore(ABC):
         *,
         filters: Mapping[str, str] | None = None,
     ) -> list[SearchResult]:
+        """Return the ``k`` chunks closest to ``query_vector``.
+
+        Args:
+            query_vector: Query embedding with the store's width.
+            k: Number of results, must be positive.
+            filters: Exact match metadata filters applied before truncation to ``k``.
+        """
         raise NotImplementedError
 
 
 class InMemoryVectorStore(VectorStore):
+    """Exact brute force cosine search. Best for small corpora and tests."""
+
     def __init__(self) -> None:
         self._chunks: list[Chunk] = []
         self._vectors: list[Vector] = []

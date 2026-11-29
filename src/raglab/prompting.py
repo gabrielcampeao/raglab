@@ -1,3 +1,5 @@
+"""Prompt construction and context budgeting."""
+
 from __future__ import annotations
 
 import math
@@ -21,6 +23,7 @@ EMPTY_CONTEXT = "No relevant context was found."
 
 
 def estimate_tokens(text: str) -> int:
+    """Cheap token estimate: 1.3 tokens per whitespace separated word."""
     words = text.split()
     if not words:
         return 0
@@ -38,6 +41,7 @@ def _format_block(number: int, result: SearchResult) -> str:
 
 
 def format_context(results: Sequence[SearchResult]) -> str:
+    """Render results as numbered sources ``[1]``, ``[2]`` for citation."""
     if not results:
         return EMPTY_CONTEXT
     blocks = [_format_block(number, result) for number, result in enumerate(results, start=1)]
@@ -45,6 +49,10 @@ def format_context(results: Sequence[SearchResult]) -> str:
 
 
 def pack_context(results: Sequence[SearchResult], max_tokens: int) -> list[SearchResult]:
+    """Keep leading results while the formatted context fits ``max_tokens``.
+
+    The first result is always kept so the prompt never ends up empty.
+    """
     if max_tokens <= 0:
         raise ValueError("max_tokens must be positive")
     if not results:
@@ -59,6 +67,7 @@ def pack_context(results: Sequence[SearchResult], max_tokens: int) -> list[Searc
 
 
 def reorder_lost_in_middle(results: Sequence[SearchResult]) -> list[SearchResult]:
+    """Place the strongest results at both ends of the context and the weakest in the middle."""
     if len(results) <= 2:
         return list(results)
     front: list[SearchResult] = []
@@ -75,6 +84,7 @@ def reorder_lost_in_middle(results: Sequence[SearchResult]) -> list[SearchResult
 def build_prompt(
     question: str, results: Sequence[SearchResult], template: str = DEFAULT_TEMPLATE
 ) -> str:
+    """Fill ``template`` with the formatted context and the question."""
     if "{context}" not in template or "{question}" not in template:
         raise ValueError("The template needs {context} and {question} placeholders")
     return template.format(context=format_context(results), question=question.strip())

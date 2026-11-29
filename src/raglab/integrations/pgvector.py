@@ -1,3 +1,5 @@
+"""PostgreSQL pgvector adapter."""
+
 from __future__ import annotations
 
 import json
@@ -16,6 +18,14 @@ def _vector_literal(values: Sequence[float]) -> str:
 
 
 class PgVectorStore(VectorStore):
+    """Store vectors in PostgreSQL with pgvector. Requires the ``postgres`` extra.
+
+    Args:
+        connection: Open psycopg connection.
+        table_name: Table name, validated as a plain identifier.
+        dimensions: Vector width of the ``vector`` column.
+    """
+
     def __init__(
         self,
         connection: Any,
@@ -36,6 +46,7 @@ class PgVectorStore(VectorStore):
         return self._dimensions
 
     def ensure_schema(self, *, hnsw_m: int = 16, ef_construction: int = 64) -> None:
+        """Create the extension, table, HNSW index and JSONB metadata index if missing."""
         table = self.table_name
         with self._connection.cursor() as cur:
             cur.execute("CREATE EXTENSION IF NOT EXISTS vector")
