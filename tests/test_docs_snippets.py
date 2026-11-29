@@ -19,3 +19,18 @@ def _snippets() -> list[tuple[str, str]]:
 @pytest.mark.parametrize(("name", "code"), _snippets(), ids=lambda item: str(item)[:40])
 def test_python_snippets_in_docs_compile(name: str, code: str) -> None:
     compile(code, name, "exec")
+
+
+SHELL_FENCE = re.compile(r"```bash\n(.*?)```", re.DOTALL)
+COLLAPSED_CONTINUATION = re.compile(r"\S {2,}-{1,2}[A-Za-z]")
+
+
+def test_shell_snippets_keep_their_line_continuations() -> None:
+    broken = [
+        f"{path.name}: {line.strip()[:60]}"
+        for path in DOCS
+        for block in SHELL_FENCE.findall(path.read_text(encoding="utf-8"))
+        for line in block.splitlines()
+        if COLLAPSED_CONTINUATION.search(line)
+    ]
+    assert broken == []

@@ -12,6 +12,8 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 * A CI job runs the Qdrant, pgvector and Chroma adapters against live backends.
 * `HybridRetriever(weights=...)` scales each retriever's share of the fused score, so a weak retriever can stay in the mix without dragging a strong one down.
 * `raglab ask --stream` prints the answer as it is generated.
+* `CachedEmbedder` keeps passage embeddings in a SQLite file from the standard library, with one namespace per model, so reloading an index or restarting the server embeds only text it has never seen.
+* The CLI accepts `--embedder` (`hashing`, `sentence-transformers`, `openai`, `ollama`), `--embedding-model`, `--embedding-cache`, `--dense-weight` and `--reranker cross-encoder`. Until now it could only use the lexical hashing embedder.
 * `DenseRetriever` indexes incrementally when its embedder is stateless. Each ingest or removal embeds only text it has not seen, deletes departed chunks with the new optional `VectorStore.remove`, and adds the new ones, instead of re-embedding and rewriting the whole corpus. With `bge-small-en-v1.5` on 1,000 SciFact abstracts, adding one document dropped from 140 s to 0.05 s and removing one from 140 s to 0.01 s, and with a paid embedding API the cost of a write drops from the whole corpus to the new text. `InMemoryVectorStore`, `QdrantVectorStore`, `PgVectorStore` and `ChromaVectorStore` implement `remove`; `HNSWVectorStore` is rebuilt from cached vectors. Pass `reuse_embeddings=False` for the old behavior.
 * Every exported class and function has a docstring, and a test keeps it that way.
 * A test compiles every Python snippet in the README and the docs.

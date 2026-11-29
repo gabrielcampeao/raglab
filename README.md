@@ -197,6 +197,18 @@ raglab ask "Workers emit SQLSTATE 53300 on Postgres connections. What is the imm
   --show-trace
 ```
 
+Swap the built in lexical embedder for a neural one when paraphrases matter, keep its vectors in a SQLite cache so later runs embed only new text, and rerank with a cross encoder:
+
+```bash
+pip install -e ".[sentence-transformers]"
+raglab ask "How do I get my money back after cancelling?" \
+  --data examples/data \
+  --embedder sentence-transformers --embedding-cache .raglab/vectors.sqlite \
+  --reranker cross-encoder --stream
+```
+
+`--embedder` also accepts `openai` and `ollama`, `--embedding-model` picks the model, and `--dense-weight` sets the dense share of hybrid fusion.
+
 Launch the interactive **raglab Inspector** web UI and JSON API (`/v1/ask`, `/v1/search`, `/healthz`) on `http://127.0.0.1:8000`:
 
 ```bash
@@ -276,6 +288,16 @@ pipeline.save_index("index/pipeline.json")
 
 restored = RAGPipeline(markdown_aware=True)
 restored.load_index("index/pipeline.json")
+```
+
+Wrap any stateless embedder in `CachedEmbedder` to keep passage vectors in a SQLite file. Reloading an index, or restarting the server with `--index-file`, then embeds nothing that was embedded before, which matters with neural models and paid APIs. The cache keeps one namespace per model, so switching models never mixes vectors.
+
+```python
+from raglab import CachedEmbedder, DenseRetriever, RAGPipeline
+from raglab.integrations import SentenceTransformerEmbedder
+
+embedder = CachedEmbedder(SentenceTransformerEmbedder(), "index/vectors.sqlite")
+pipeline = RAGPipeline(DenseRetriever(embedder))
 ```
 
 `HNSWVectorStore` can be saved to disk and loaded later, so a large graph does not need to be rebuilt on every start. The file is plain JSON, written atomically, and checked on load so a corrupt or edited file raises `ValueError` instead of producing a broken graph.
