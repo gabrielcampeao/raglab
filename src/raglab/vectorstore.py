@@ -72,6 +72,14 @@ class VectorStore(ABC):
         """Remove every chunk and vector."""
         raise NotImplementedError
 
+    def remove(self, chunk_ids: Iterable[str]) -> None:
+        """Delete the given chunk ids. Unknown ids are ignored.
+
+        Optional. Stores that cannot delete single entries keep this default, which
+        raises ``NotImplementedError``, and :class:`DenseRetriever` rebuilds them instead.
+        """
+        raise NotImplementedError
+
     @abstractmethod
     def search(
         self,
@@ -119,6 +127,16 @@ class InMemoryVectorStore(VectorStore):
     def clear(self) -> None:
         self._chunks.clear()
         self._vectors.clear()
+
+    def remove(self, chunk_ids: Iterable[str]) -> None:
+        targets = set(chunk_ids)
+        kept = [
+            (chunk, vector)
+            for chunk, vector in zip(self._chunks, self._vectors, strict=True)
+            if chunk.id not in targets
+        ]
+        self._chunks = [chunk for chunk, _ in kept]
+        self._vectors = [vector for _, vector in kept]
 
     def search(
         self,

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 from abc import ABC, abstractmethod
+from array import array
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 
@@ -25,6 +27,10 @@ def _check_k(k: int) -> None:
 def _rank(results: list[SearchResult], k: int) -> list[SearchResult]:
     results.sort(key=lambda result: (-result.score, result.chunk.id))
     return results[:k]
+
+
+def _text_key(text: str) -> bytes:
+    return hashlib.blake2b(text.encode("utf-8"), digest_size=16).digest()
 
 
 def _searchable_text(chunk: Chunk) -> str:
@@ -68,6 +74,13 @@ class DenseRetriever(Retriever):
         embedder: Defaults to :class:`HashingEmbedder`.
         store: Defaults to :class:`InMemoryVectorStore`.
         min_score: Drop results scoring below this cosine similarity.
+        reuse_embeddings: Index incrementally when the embedder is stateless, that is,
+            when it does not override :meth:`Embedder.fit`. Each call then embeds only
+            chunks whose text was never embedded before, removes chunks that left the
+            corpus with :meth:`VectorStore.remove`, and adds the new ones. Stores that
+            cannot remove entries are rebuilt from cached vectors without calling the
+            embedder again. Stateful embedders such as :class:`TfidfEmbedder` are always
+            refitted on the whole corpus.
     """
 
     def __init__(
@@ -76,13 +89,42 @@ class DenseRetriever(Retriever):
         store: VectorStore | None = None,
         *,
         min_score: float = 0.0,
+        reuse_embeddings: bool = True,
     ) -> None:
         self.embedder = embedder if embedder is not None else HashingEmbedder()
         self.store = store if store is not None else InMemoryVectorStore()
         self.min_score = min_score
+        self.reuse_embeddings = reuse_embeddings
+        self._indexed: dict[str, Chunk] = {}
+        self._vector_cache: dict[bytes, array[float]] = {}
+        self._tracked: tuple[Embedder, VectorStore] | None = None
 
     def index(self, chunks: Iterable[Chunk]) -> None:
         chunk_list = list(chunks)
+        stateless = type(self.embedder).fit is Embedder.fit
+        if not (self.reuse_embeddings and stateless):
+            self._indexed = {}
+            self._vector_cache = {}
+            self._tracked = None
+            self._rebuild_from_scratch(chunk_list)
+            return
+        tracked = self._tracked
+        if tracked is None or tracked[0] is not self.embedder or tracked[1] is not self.store:
+            self._indexed = {}
+            self._vector_cache = {}
+            self._tracked = (self.embedder, self.store)
+        current = {chunk.id: chunk for chunk in chunk_list}
+        if len(current) != len(chunk_list) or not self._apply_changes(chunk_list, current):
+            self.store.clear()
+            if chunk_list:
+                self.store.add(chunk_list, self._vectors_for(chunk_list))
+        self._indexed = current
+        live_keys = {_text_key(_searchable_text(chunk)) for chunk in chunk_list}
+        self._vector_cache = {
+            key: vector for key, vector in self._vector_cache.items() if key in live_keys
+        }
+
+    def _rebuild_from_scratch(self, chunk_list: list[Chunk]) -> None:
         texts = [_searchable_text(chunk) for chunk in chunk_list]
         self.embedder.fit(texts)
         self.store.clear()
@@ -91,6 +133,39 @@ class DenseRetriever(Retriever):
         vectors = self.embedder.embed(texts)
         if vectors and len(vectors[0]) > 0:
             self.store.add(chunk_list, vectors)
+
+    def _apply_changes(self, chunk_list: list[Chunk], current: dict[str, Chunk]) -> bool:
+        if len(self.store) != len(self._indexed):
+            return False
+        stale = [
+            chunk_id for chunk_id, chunk in self._indexed.items() if current.get(chunk_id) != chunk
+        ]
+        fresh = [chunk for chunk in chunk_list if self._indexed.get(chunk.id) != chunk]
+        if stale:
+            try:
+                self.store.remove(stale)
+            except NotImplementedError:
+                return False
+        if fresh:
+            self.store.add(fresh, self._vectors_for(fresh))
+        return True
+
+    def _vectors_for(self, chunk_list: list[Chunk]) -> list[array[float]]:
+        texts = [_searchable_text(chunk) for chunk in chunk_list]
+        keys = [_text_key(text) for text in texts]
+        missing: dict[bytes, str] = {}
+        for key, text in zip(keys, texts, strict=True):
+            if key not in self._vector_cache and key not in missing:
+                missing[key] = text
+        if missing:
+            embedded = self.embedder.embed(list(missing.values()))
+            if len(embedded) != len(missing):
+                raise ValueError(
+                    f"Embedder returned {len(embedded)} vectors for {len(missing)} texts"
+                )
+            for key, vector in zip(missing, embedded, strict=True):
+                self._vector_cache[key] = array("d", vector)
+        return [self._vector_cache[key] for key in keys]
 
     def retrieve(
         self, query: str, k: int = 3, *, filters: MetadataFilter | None = None

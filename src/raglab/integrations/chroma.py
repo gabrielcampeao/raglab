@@ -94,6 +94,11 @@ class ChromaVectorStore(VectorStore):
             metadatas=metadatas,
         )
 
+    def remove(self, chunk_ids: Iterable[str]) -> None:
+        ids = list(chunk_ids)
+        if ids:
+            self._collection.delete(ids=ids)
+
     def clear(self) -> None:
         self._client.delete_collection(name=self.collection_name)
         self._collection = self._client.get_or_create_collection(

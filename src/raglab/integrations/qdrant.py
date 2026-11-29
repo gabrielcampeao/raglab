@@ -111,6 +111,15 @@ class QdrantVectorStore(VectorStore):
             points.append(self._models.PointStruct(id=point_id, vector=vec, payload=payload))
         self._client.upsert(collection_name=self.collection_name, points=points)
 
+    def remove(self, chunk_ids: Iterable[str]) -> None:
+        ids = [str(uuid.uuid5(uuid.NAMESPACE_URL, chunk_id)) for chunk_id in chunk_ids]
+        if not ids or not self._client.collection_exists(self.collection_name):
+            return
+        self._client.delete(
+            collection_name=self.collection_name,
+            points_selector=self._models.PointIdsList(points=ids),
+        )
+
     def clear(self) -> None:
         if self._client.collection_exists(self.collection_name):
             self._client.delete_collection(self.collection_name)

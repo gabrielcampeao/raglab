@@ -112,6 +112,14 @@ class PgVectorStore(VectorStore):
             cur.execute(f"TRUNCATE TABLE {self.table_name}")
         self._connection.commit()
 
+    def remove(self, chunk_ids: Iterable[str]) -> None:
+        ids = list(chunk_ids)
+        if not ids:
+            return
+        with self._connection.cursor() as cur:
+            cur.execute(f"DELETE FROM {self.table_name} WHERE id = ANY(%s)", (ids,))
+        self._connection.commit()
+
     def search(
         self,
         query_vector: Sequence[float],

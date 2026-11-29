@@ -45,6 +45,14 @@ def _exercise(store: VectorStore) -> None:
     filtered = store.search([1.0, 0.0, 0.0, 0.0], k=3, filters={"team": "platform"})
     assert {hit.chunk.id for hit in filtered} == {"redis", "kafka"}
 
+    store.remove(["redis", "not-there"])
+    assert len(store) == 3
+    remaining = store.search([0.0, 1.0, 0.0, 0.0], k=3, filters={"team": "platform"})
+    assert [hit.chunk.id for hit in remaining] == ["kafka"]
+    store.remove([])
+    store.add(_chunks()[1:2], [VECTORS["redis"]])
+    assert len(store) == 4
+
     with pytest.raises(ValueError):
         store.add(_chunks()[:1], [[float("nan"), 0.0, 0.0, 0.0]])
     with pytest.raises(ValueError):
@@ -65,6 +73,9 @@ def _pipeline_round_trip(store: VectorStore) -> None:
     assert pipeline.retrieve("PgBouncer transaction pooling", k=1)[0].chunk.document_id == "pg.md"
     pipeline.remove(["pg.md"])
     assert all(hit.chunk.document_id == "redis.md" for hit in pipeline.retrieve("pooling", k=2))
+    pipeline.ingest([Document(id="kafka.md", text="Rebalance Kafka consumer groups slowly.")])
+    assert len(store) == 2
+    assert pipeline.retrieve("Kafka consumer rebalance", k=1)[0].chunk.document_id == "kafka.md"
 
 
 def _missing(reason: str) -> NoReturn:

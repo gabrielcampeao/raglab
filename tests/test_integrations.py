@@ -179,9 +179,13 @@ class _FakeChromaCollection:
     def __init__(self) -> None:
         self.added: dict[str, Any] = {}
         self.last_query: dict[str, Any] = {}
+        self.deleted_ids: list[list[str]] = []
 
     def count(self) -> int:
         return len(self.added.get("ids", []))
+
+    def delete(self, *, ids: list[str]) -> None:
+        self.deleted_ids.append(ids)
 
     def upsert(
         self,
@@ -365,3 +369,23 @@ def test_chroma_reopened_collection_still_accepts_queries() -> None:
 
     assert reopened.dimensions is None
     assert len(reopened.search([1.0, 0.0], k=1)) == 1
+
+
+def test_pgvector_remove_deletes_by_id_with_a_bound_parameter() -> None:
+    conn = _FakePgConnection([])
+    store = PgVectorStore(conn, table_name="rag_chunks", dimensions=4)
+    store.remove([])
+    assert conn.cursor_instance.executed == []
+    store.remove(["a#0", "b#0"])
+    sql, params = conn.cursor_instance.executed[-1]
+    assert sql == "DELETE FROM rag_chunks WHERE id = ANY(%s)"
+    assert params == (["a#0", "b#0"],)
+    assert conn.commits == 1
+
+
+def test_chroma_remove_deletes_ids() -> None:
+    client = _FakeChromaClient()
+    store = ChromaVectorStore(collection_name="sre", client=client)
+    store.remove([])
+    store.remove(["a#0"])
+    assert client.collection.deleted_ids == [["a#0"]]
