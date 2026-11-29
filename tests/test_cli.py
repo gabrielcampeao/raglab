@@ -4,6 +4,7 @@ import pytest
 
 from raglab import __version__
 from raglab.cli import main
+from raglab.pipeline import RAGPipeline
 
 
 def test_ask_prints_answer_and_sources(
@@ -275,3 +276,38 @@ def test_serve_passes_write_token_to_server(
     assert main(["serve", "--data", str(examples_data), "--allow-writes"]) == 0
     assert captured["write_token"] == "a-long-enough-token"
     assert captured["closed"] is True
+
+
+def test_serve_builds_then_reuses_the_index_file(
+    examples_data: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import raglab.cli as cli
+
+    seen: list[int] = []
+
+    class _FakeServer:
+        server_address = ("127.0.0.1", 1)
+
+        def serve_forever(self) -> None:
+            raise KeyboardInterrupt
+
+        def server_close(self) -> None:
+            return None
+
+    def fake_create_server(pipeline: RAGPipeline, **kwargs: object) -> _FakeServer:
+        seen.append(len(pipeline.chunks))
+        assert kwargs["index_path"] == index_file
+        return _FakeServer()
+
+    index_file = tmp_path / "index.json"
+    monkeypatch.setattr(cli, "create_server", fake_create_server)
+    assert main(["serve", "--data", str(examples_data), "--index-file", str(index_file)]) == 0
+    assert index_file.is_file()
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert main(["serve", "--data", str(empty), "--index-file", str(index_file)]) == 0
+    assert seen[0] == seen[1] > 0
+    assert "Loaded" in capsys.readouterr().out

@@ -423,3 +423,31 @@ def test_write_routes_reject_malformed_bodies(route: str, payload: dict[str, Any
 def test_create_server_rejects_short_write_token() -> None:
     with pytest.raises(ValueError, match="write_token"):
         create_server(RAGPipeline(), port=0, write_token="short")
+
+
+def test_write_routes_persist_to_the_index_file(tmp_path: Any) -> None:
+    target = tmp_path / "index.json"
+    pipeline = RAGPipeline()
+    server = create_server(
+        pipeline, host="127.0.0.1", port=0, write_token=WRITE_TOKEN, index_path=target
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        doc = {"id": "a.md", "text": "Badges expire after nine days."}
+        status, _ = _post(f"{base}/v1/ingest", {"documents": [doc]}, WRITE_TOKEN)
+        assert status == 200
+        restored = RAGPipeline()
+        assert restored.load_index(target) == 1
+
+        target.unlink()
+        target.mkdir()
+        status, body = _post(f"{base}/v1/remove", {"document_ids": ["a.md"]}, WRITE_TOKEN)
+        assert status == 500
+        assert "could not be saved" in body["error"]
+        assert pipeline.chunks == ()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

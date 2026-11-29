@@ -4,6 +4,7 @@ import argparse
 import os
 import sys
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
 from raglab import __version__
 from raglab.cache import SemanticCache
@@ -163,6 +164,12 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--base-url", default=None, help="base URL of an OpenAI compatible API")
     serve.add_argument("--cache", action="store_true", help="enable semantic query caching")
     serve.add_argument(
+        "--index-file",
+        default=None,
+        help="load the index from this JSON file, or build it from --data and save it there; "
+        "writes through the API are saved to it",
+    )
+    serve.add_argument(
         "--allow-writes",
         action="store_true",
         help=f"enable /v1/ingest and /v1/remove, guarded by the {WRITE_TOKEN_ENV} bearer token",
@@ -316,14 +323,28 @@ def _run_evaluate(args: argparse.Namespace) -> int:
 
 
 def _run_serve(args: argparse.Namespace) -> int:
-    documents = _load_documents(args.data)
-    pipeline = _build_pipeline(args, args.retriever, documents, _build_generator(args))
+    index_file = Path(args.index_file) if args.index_file else None
+    if index_file is not None and index_file.is_file():
+        pipeline = _build_pipeline(args, args.retriever, [], _build_generator(args))
+        loaded = pipeline.load_index(index_file)
+        print(f"Loaded {loaded} chunks from {index_file}")
+    else:
+        documents = _load_documents(args.data)
+        pipeline = _build_pipeline(args, args.retriever, documents, _build_generator(args))
+        if index_file is not None:
+            pipeline.save_index(index_file)
     write_token = None
     if args.allow_writes:
         write_token = os.environ.get(WRITE_TOKEN_ENV, "")
         if not write_token:
             raise ValueError(f"--allow-writes needs the {WRITE_TOKEN_ENV} environment variable")
-    server = create_server(pipeline, host=args.host, port=args.port, write_token=write_token)
+    server = create_server(
+        pipeline,
+        host=args.host,
+        port=args.port,
+        write_token=write_token,
+        index_path=index_file,
+    )
     raw_host = server.server_address[0]
     bound_host = raw_host.decode("utf-8") if isinstance(raw_host, bytes) else str(raw_host)
     bound_port = server.server_address[1]

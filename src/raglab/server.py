@@ -12,6 +12,7 @@ import time
 from dataclasses import asdict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 
 from raglab._version import __version__
@@ -276,6 +277,7 @@ def create_server(
     *,
     max_connections: int = MAX_CONNECTIONS,
     write_token: str | None = None,
+    index_path: str | Path | None = None,
 ) -> ThreadingHTTPServer:
     if pipeline.top_k > MAX_K:
         raise ValueError(f"top_k must be at most {MAX_K} when serving over HTTP")
@@ -393,6 +395,18 @@ def create_server(
                     removed = pipeline.remove(_parse_document_ids(body.get("document_ids")))
                     result = {"chunks_removed": removed}
                 total = len(pipeline.chunks)
+                saved = True
+                if index_path is not None:
+                    try:
+                        pipeline.save_index(index_path)
+                    except OSError:
+                        saved = False
+            if not saved:
+                self._send_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    {"error": "The change is live but the index file could not be saved"},
+                )
+                return
             self._send_json(HTTPStatus.OK, {**result, "total_chunks": total})
 
         def do_POST(self) -> None:
