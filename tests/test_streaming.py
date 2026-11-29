@@ -213,3 +213,32 @@ def test_server_reports_errors_before_and_during_a_stream() -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def test_a_stalled_stream_reader_does_not_block_other_requests() -> None:
+    import socket
+
+    pieces = ["x" * 4096] * 2000
+    server, thread, base = _serve(_pipeline(_PiecesGenerator(pieces)))
+    port = server.server_address[1]
+    body = json.dumps({"question": "PgBouncer", "stream": True}).encode()
+    stalled = socket.create_connection(("127.0.0.1", port), timeout=5)
+    try:
+        stalled.sendall(
+            b"POST /v1/ask HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+            + f"Content-Length: {len(body)}\r\n\r\n".encode()
+            + body
+        )
+        request = urllib.request.Request(
+            f"{base}/v1/search",
+            data=json.dumps({"query": "Redis keyspace"}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=5) as response:
+            assert response.status == 200
+    finally:
+        stalled.close()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

@@ -7,11 +7,11 @@ import contextlib
 import hashlib
 import hmac
 import json
+import queue
 import socket
 import sys
 import threading
 import time
-from collections.abc import Iterator
 from dataclasses import asdict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,6 +29,7 @@ REQUEST_TIMEOUT_SECONDS = 15.0
 BODY_DEADLINE_SECONDS = 30.0
 HEADER_DEADLINE_SECONDS = 20.0
 MAX_CONNECTIONS = 64
+STREAM_DEADLINE_SECONDS = 120.0
 MAX_DOCUMENTS_PER_REQUEST = 100
 MIN_WRITE_TOKEN_LENGTH = 16
 WRITE_ROUTES = ("/v1/ingest", "/v1/remove")
@@ -246,6 +247,27 @@ def _answer_payload(answer: Answer) -> dict[str, Any]:
     }
 
 
+def _produce_stream(
+    pipeline: RAGPipeline,
+    lock: threading.Lock,
+    question: str,
+    k: int | None,
+    filters: dict[str, str] | None,
+) -> queue.Queue[tuple[str, Any]]:
+    items: queue.Queue[tuple[str, Any]] = queue.Queue()
+
+    def run() -> None:
+        with lock:
+            try:
+                for item in pipeline.ask_stream(question, k=k, filters=filters):
+                    items.put(("item", item))
+            except Exception as error:
+                items.put(("error", error))
+
+    threading.Thread(target=run, name="raglab-stream", daemon=True).start()
+    return items
+
+
 _BUSY_BODY = b'{"error": "Server is too busy"}'
 _BUSY_RESPONSE = (
     b"HTTP/1.1 503 Service Unavailable\r\n"
@@ -448,25 +470,34 @@ def create_server(
             self.wfile.write(f"event: {name}\ndata: {json.dumps(payload)}\n\n".encode())
             self.wfile.flush()
 
-        def _stream_events(self, first: str | Answer, events: Iterator[str | Answer]) -> None:
+        def _stream_events(
+            self, first: Any, items: queue.Queue[tuple[str, Any]], deadline: float
+        ) -> None:
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("X-Accel-Buffering", "no")
             self.send_header("Connection", "close")
             self.end_headers()
             self.close_connection = True
-            item = first
-            try:
-                while not isinstance(item, Answer):
-                    self._send_event("delta", {"text": item})
-                    item = next(events)
-                self._send_event("answer", _answer_payload(item))
-            except OSError:
-                raise
-            except GenerationError:
-                self._send_event("error", {"error": "The language model service is unavailable"})
-            except Exception:
-                self._send_event("error", {"error": "Internal server error"})
+            kind, value = "item", first
+            while True:
+                if kind == "error":
+                    message = (
+                        "The language model service is unavailable"
+                        if isinstance(value, GenerationError)
+                        else "Internal server error"
+                    )
+                    self._send_event("error", {"error": message})
+                    return
+                if isinstance(value, Answer):
+                    self._send_event("answer", _answer_payload(value))
+                    return
+                self._send_event("delta", {"text": value})
+                try:
+                    kind, value = items.get(timeout=max(deadline - time.monotonic(), 0.0))
+                except queue.Empty:
+                    self._send_event("error", {"error": "The answer took too long"})
+                    return
 
         def do_POST(self) -> None:
             writes_enabled = expected_auth is not None
@@ -519,13 +550,15 @@ def create_server(
                 if not isinstance(stream, bool):
                     raise ValueError("'stream' must be a boolean")
                 if stream:
-                    with lock:
-                        events = pipeline.ask_stream(question, k=k_val, filters=filters)
-                        try:
-                            first = next(events)
-                            self._stream_events(first, events)
-                        finally:
-                            events.close()
+                    deadline = time.monotonic() + STREAM_DEADLINE_SECONDS
+                    items = _produce_stream(pipeline, lock, question, k_val, filters)
+                    try:
+                        kind, value = items.get(timeout=STREAM_DEADLINE_SECONDS)
+                    except queue.Empty as error:
+                        raise RuntimeError("The answer took too long") from error
+                    if kind == "error":
+                        raise value
+                    self._stream_events(value, items, deadline)
                     return
                 with lock:
                     answer = pipeline.ask(question, k=k_val, filters=filters)
