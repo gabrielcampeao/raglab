@@ -192,8 +192,6 @@ _BUSY_RESPONSE = (
 
 
 class _BoundedHTTPServer(ThreadingHTTPServer):
-    """Caps concurrent connections so slow clients cannot exhaust threads."""
-
     daemon_threads = True
 
     def __init__(self, address: tuple[str, int], handler: Any, max_connections: int) -> None:
@@ -202,7 +200,6 @@ class _BoundedHTTPServer(ThreadingHTTPServer):
 
     def process_request(self, request: Any, client_address: Any) -> None:
         if not self._slots.acquire(blocking=False):
-            # Never block the accept loop: drain what already arrived, send what fits.
             with contextlib.suppress(OSError):
                 request.setblocking(False)
                 with contextlib.suppress(BlockingIOError):
@@ -217,7 +214,6 @@ class _BoundedHTTPServer(ThreadingHTTPServer):
             raise
 
     def handle_error(self, request: Any, client_address: Any) -> None:
-        # A client that disconnects or is cut off by a deadline is routine, not a crash.
         error = sys.exc_info()[1]
         if isinstance(error, (OSError, ValueError)):
             return
@@ -249,8 +245,6 @@ def create_server(
 
         def setup(self) -> None:
             super().setup()
-            # Bound the total time spent reading the request line and headers, so a
-            # client trickling one byte per read cannot keep a connection slot forever.
             watchdog = threading.Timer(HEADER_DEADLINE_SECONDS, self._abort_slow_client)
             watchdog.daemon = True
             watchdog.start()
@@ -401,7 +395,6 @@ def create_server(
             except OSError:
                 raise
             except Exception:
-                # Unexpected failures are server bugs: answer 500 and keep the detail private.
                 self._send_json(
                     HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Internal server error"}
                 )

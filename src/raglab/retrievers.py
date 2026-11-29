@@ -68,7 +68,6 @@ class DenseRetriever(Retriever):
         if not chunk_list:
             return
         vectors = self.embedder.embed(texts)
-        # A fitted vocabulary can be empty (punctuation only corpus): nothing is searchable.
         if vectors and len(vectors[0]) > 0:
             self.store.add(chunk_list, vectors)
 

@@ -20,7 +20,6 @@ def _matches_metadata(chunk: Chunk, filters: Mapping[str, str] | None) -> bool:
 def _validated_vectors(
     vectors: Iterable[Sequence[float]], expected: int | None
 ) -> list[list[float]]:
-    """Convert vectors to float lists and reject anything a similarity search cannot rank."""
     converted = [[float(value) for value in vector] for vector in vectors]
     if not converted:
         return converted

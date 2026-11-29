@@ -193,6 +193,5 @@ class OpenAICompatibleGenerator(Generator):
                 "The language model API returned an unexpected response"
             ) from error
         if not isinstance(content, str):
-            # A null content (refusal or tool call) must not become the literal answer "None".
             raise GenerationError("The language model API returned no text content")
         return content.strip()
