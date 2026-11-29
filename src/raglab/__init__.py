@@ -12,6 +12,7 @@ from raglab.chunking import (
 from raglab.conversation import ConversationalRAG, ConversationTurn, condense_follow_up
 from raglab.corrective import CorrectiveOutcome, CorrectiveRAG, CorrectiveStep
 from raglab.documents import load_directory
+from raglab.embedding_cache import CachedEmbedder
 from raglab.embeddings import Embedder, HashingEmbedder, TfidfEmbedder
 from raglab.evaluation import (
     EndToEndReport,
@@ -75,6 +76,7 @@ __all__ = [
     "AcronymQueryExpander",
     "Answer",
     "BM25Retriever",
+    "CachedEmbedder",
     "Chunk",
     "ContextSanitizer",
     "ConversationTurn",
