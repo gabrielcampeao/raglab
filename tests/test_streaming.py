@@ -242,3 +242,50 @@ def test_a_stalled_stream_reader_does_not_block_other_requests() -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+class _SlowGenerator(_PiecesGenerator):
+    def stream(self, question: str, prompt: str, results: Sequence[SearchResult]) -> Iterator[str]:
+        import time
+
+        for piece in self.pieces:
+            time.sleep(0.05)
+            yield piece
+
+
+def test_a_disconnected_stream_stops_generation_and_frees_the_lock() -> None:
+    import socket
+    import time
+
+    server, thread, base = _serve(_pipeline(_SlowGenerator(["word "] * 400)))
+    port = server.server_address[1]
+    body = json.dumps({"question": "PgBouncer", "stream": True}).encode()
+    try:
+        client = socket.create_connection(("127.0.0.1", port), timeout=5)
+        client.sendall(
+            b"POST /v1/ask HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+            + f"Content-Length: {len(body)}\r\n\r\n".encode()
+            + body
+        )
+        received = b""
+        while b"event: delta" not in received:
+            chunk = client.recv(4096)
+            assert chunk
+            received += chunk
+        client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")
+        client.close()
+
+        started = time.monotonic()
+        request = urllib.request.Request(
+            f"{base}/v1/search",
+            data=json.dumps({"query": "Redis keyspace"}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            assert response.status == 200
+        assert time.monotonic() - started < 5
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

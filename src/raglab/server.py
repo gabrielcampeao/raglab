@@ -30,6 +30,7 @@ BODY_DEADLINE_SECONDS = 30.0
 HEADER_DEADLINE_SECONDS = 20.0
 MAX_CONNECTIONS = 64
 STREAM_DEADLINE_SECONDS = 120.0
+STREAM_MAX_CHARS = 8_000_000
 MAX_DOCUMENTS_PER_REQUEST = 100
 MIN_WRITE_TOKEN_LENGTH = 16
 WRITE_ROUTES = ("/v1/ingest", "/v1/remove")
@@ -253,16 +254,41 @@ def _produce_stream(
     question: str,
     k: int | None,
     filters: dict[str, str] | None,
+    stop: threading.Event,
+    deadline: float,
 ) -> queue.Queue[tuple[str, Any]]:
     items: queue.Queue[tuple[str, Any]] = queue.Queue()
+    buffered = [0]
+
+    def offer(entry: tuple[str, Any]) -> bool:
+        if stop.is_set() or time.monotonic() > deadline:
+            return False
+        if isinstance(entry[1], str):
+            buffered[0] += len(entry[1])
+            if buffered[0] > STREAM_MAX_CHARS:
+                items.put(("error", RuntimeError("The answer is too long to stream")))
+                return False
+        items.put(entry)
+        return True
 
     def run() -> None:
-        with lock:
+        if not lock.acquire(timeout=max(deadline - time.monotonic(), 0.0)):
+            offer(("error", RuntimeError("The server is busy, try again")))
+            return
+        try:
+            if stop.is_set():
+                return
+            events = pipeline.ask_stream(question, k=k, filters=filters)
             try:
-                for item in pipeline.ask_stream(question, k=k, filters=filters):
-                    items.put(("item", item))
-            except Exception as error:
-                items.put(("error", error))
+                for item in events:
+                    if not offer(("item", item)):
+                        return
+            finally:
+                events.close()
+        except Exception as error:
+            offer(("error", error))
+        finally:
+            lock.release()
 
     threading.Thread(target=run, name="raglab-stream", daemon=True).start()
     return items
@@ -551,14 +577,20 @@ def create_server(
                     raise ValueError("'stream' must be a boolean")
                 if stream:
                     deadline = time.monotonic() + STREAM_DEADLINE_SECONDS
-                    items = _produce_stream(pipeline, lock, question, k_val, filters)
+                    stop = threading.Event()
+                    items = _produce_stream(
+                        pipeline, lock, question, k_val, filters, stop, deadline
+                    )
                     try:
-                        kind, value = items.get(timeout=STREAM_DEADLINE_SECONDS)
-                    except queue.Empty as error:
-                        raise RuntimeError("The answer took too long") from error
-                    if kind == "error":
-                        raise value
-                    self._stream_events(value, items, deadline)
+                        try:
+                            kind, value = items.get(timeout=STREAM_DEADLINE_SECONDS)
+                        except queue.Empty as error:
+                            raise RuntimeError("The answer took too long") from error
+                        if kind == "error":
+                            raise value
+                        self._stream_events(value, items, deadline)
+                    finally:
+                        stop.set()
                     return
                 with lock:
                     answer = pipeline.ask(question, k=k_val, filters=filters)
