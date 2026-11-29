@@ -311,3 +311,16 @@ def test_serve_builds_then_reuses_the_index_file(
     assert main(["serve", "--data", str(empty), "--index-file", str(index_file)]) == 0
     assert seen[0] == seen[1] > 0
     assert "Loaded" in capsys.readouterr().out
+
+
+def test_ask_stream_prints_the_same_answer(
+    examples_data: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    question = "How long do refunds take?"
+    assert main(["ask", question, "--data", str(examples_data)]) == 0
+    plain = capsys.readouterr().out
+    assert main(["ask", question, "--data", str(examples_data), "--stream", "--show-prompt"]) == 0
+    streamed = capsys.readouterr().out
+    assert plain.split("Sources:")[0] in streamed
+    assert "Prompt:" in streamed
+    assert streamed.split("Sources:")[1] == plain.split("Sources:")[1]

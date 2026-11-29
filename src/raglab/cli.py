@@ -20,7 +20,7 @@ from raglab.generation import (
 from raglab.hnsw import HNSWVectorStore
 from raglab.integrations.qdrant import QdrantVectorStore
 from raglab.models import Document
-from raglab.pipeline import RAGPipeline
+from raglab.pipeline import Answer, RAGPipeline
 from raglab.query import MultiQueryRetriever
 from raglab.reranking import CrossTermReranker
 from raglab.retrievers import (
@@ -105,6 +105,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     ask = commands.add_parser("ask", help="answer a question from retrieved context")
     ask.add_argument("question")
+    ask.add_argument(
+        "--stream", action="store_true", help="print the answer as the generator produces it"
+    )
     _add_index_options(ask)
     _add_ranking_options(ask)
     ask.add_argument(
@@ -258,14 +261,31 @@ def _run_ask(args: argparse.Namespace) -> int:
     documents = _load_documents(args.data)
     pipeline = _build_pipeline(args, args.retriever, documents, _build_generator(args))
     filters = _parse_cli_filters(args.filter)
-    answer = pipeline.ask(args.question, filters=filters)
-    if args.show_prompt:
-        print("Prompt:")
-        print(answer.prompt)
+    if args.stream:
+        print("Answer:")
+        answer = None
+        for item in pipeline.ask_stream(args.question, filters=filters):
+            if isinstance(item, Answer):
+                answer = item
+            else:
+                print(item, end="", flush=True)
         print()
-    print("Answer:")
-    print(answer.text)
-    print()
+        print()
+        if answer is None:
+            raise RuntimeError("The pipeline finished without an answer")
+        if args.show_prompt:
+            print("Prompt:")
+            print(answer.prompt)
+            print()
+    else:
+        answer = pipeline.ask(args.question, filters=filters)
+        if args.show_prompt:
+            print("Prompt:")
+            print(answer.prompt)
+            print()
+        print("Answer:")
+        print(answer.text)
+        print()
     print("Sources:")
     if not answer.sources:
         print("  none")
