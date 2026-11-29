@@ -9,7 +9,8 @@ from pathlib import Path
 from raglab import __version__
 from raglab.cache import SemanticCache
 from raglab.documents import load_directory
-from raglab.embeddings import HashingEmbedder
+from raglab.embedding_cache import CachedEmbedder
+from raglab.embeddings import Embedder, HashingEmbedder
 from raglab.evaluation import evaluate_retrieval, load_cases
 from raglab.generation import (
     ExtractiveGenerator,
@@ -18,11 +19,17 @@ from raglab.generation import (
     OpenAICompatibleGenerator,
 )
 from raglab.hnsw import HNSWVectorStore
+from raglab.integrations.embeddings import OllamaEmbedder, OpenAIEmbedder
 from raglab.integrations.qdrant import QdrantVectorStore
+from raglab.integrations.sentence_transformers import (
+    DEFAULT_EMBEDDING_MODEL,
+    CrossEncoderReranker,
+    SentenceTransformerEmbedder,
+)
 from raglab.models import Document
 from raglab.pipeline import Answer, RAGPipeline
 from raglab.query import MultiQueryRetriever
-from raglab.reranking import CrossTermReranker
+from raglab.reranking import CrossTermReranker, Reranker
 from raglab.retrievers import (
     RETRIEVER_NAMES,
     BM25Retriever,
@@ -33,9 +40,11 @@ from raglab.retrievers import (
 )
 from raglab.security import ContextSanitizer
 from raglab.server import create_server
+from raglab.vectorstore import InMemoryVectorStore, VectorStore
 
 PREVIEW_LENGTH = 110
 WRITE_TOKEN_ENV = "RAGLAB_WRITE_TOKEN"
+EMBEDDER_NAMES = ("hashing", "sentence-transformers", "openai", "ollama")
 
 
 def _add_index_options(parser: argparse.ArgumentParser) -> None:
@@ -66,9 +75,38 @@ def _add_ranking_options(parser: argparse.ArgumentParser) -> None:
         help="Qdrant server URL such as http://localhost:6333 (defaults to in memory)",
     )
     parser.add_argument(
+        "--embedder",
+        choices=EMBEDDER_NAMES,
+        default="hashing",
+        help="embedder for dense and hybrid retrieval; neural options need their extra",
+    )
+    parser.add_argument(
+        "--embedding-model",
+        default=None,
+        help="model name for the chosen embedder, such as BAAI/bge-small-en-v1.5",
+    )
+    parser.add_argument(
+        "--embedding-cache",
+        default=None,
+        metavar="PATH",
+        help="SQLite file that keeps passage embeddings across runs",
+    )
+    parser.add_argument(
+        "--dense-weight",
+        type=float,
+        default=1.0,
+        help="weight of the dense retriever in hybrid fusion, with BM25 fixed at 1.0",
+    )
+    parser.add_argument(
         "--rerank",
         action="store_true",
         help="apply second stage lexical cross feature reranking",
+    )
+    parser.add_argument(
+        "--reranker",
+        choices=("cross-term", "cross-encoder"),
+        default=None,
+        help="second stage reranker; implies --rerank",
     )
     parser.add_argument(
         "--mmr",
@@ -209,18 +247,59 @@ def _build_generator(args: argparse.Namespace) -> Generator:
     return ExtractiveGenerator()
 
 
-def _select_retriever(name: str, args: argparse.Namespace) -> Retriever:
-    backend = getattr(args, "backend", "memory")
-    if backend == "qdrant" and name in ("dense", "hybrid"):
-        qdrant_url = getattr(args, "qdrant_url", None)
-        store = QdrantVectorStore(url=qdrant_url)
-        dense = DenseRetriever(HashingEmbedder(), store)
-        base: Retriever = dense if name == "dense" else HybridRetriever([dense, BM25Retriever()])
-    elif backend == "hnsw" and name in ("dense", "hybrid"):
-        dense = DenseRetriever(HashingEmbedder(), HNSWVectorStore())
-        base = dense if name == "dense" else HybridRetriever([dense, BM25Retriever()])
+def _build_embedder(args: argparse.Namespace) -> Embedder:
+    existing = getattr(args, "_embedder", None)
+    if isinstance(existing, Embedder):
+        return existing
+    name = getattr(args, "embedder", "hashing")
+    model = getattr(args, "embedding_model", None)
+    embedder: Embedder
+    if name == "sentence-transformers":
+        embedder = SentenceTransformerEmbedder(model or DEFAULT_EMBEDDING_MODEL)
+    elif name == "openai":
+        embedder = OpenAIEmbedder(model or "text-embedding-3-small")
+    elif name == "ollama":
+        embedder = OllamaEmbedder(model or "nomic-embed-text")
     else:
+        embedder = HashingEmbedder()
+    cache_path = getattr(args, "embedding_cache", None)
+    if cache_path:
+        embedder = CachedEmbedder(embedder, cache_path)
+    args._embedder = embedder
+    return embedder
+
+
+def _build_reranker(args: argparse.Namespace) -> Reranker | None:
+    name = getattr(args, "reranker", None)
+    if name is None and getattr(args, "rerank", False):
+        name = "cross-term"
+    if name == "cross-encoder":
+        return CrossEncoderReranker()
+    if name == "cross-term":
+        return CrossTermReranker()
+    return None
+
+
+def _select_retriever(name: str, args: argparse.Namespace) -> Retriever:
+    if name not in ("dense", "hybrid"):
         base = create_retriever(name)
+    else:
+        backend = getattr(args, "backend", "memory")
+        store: VectorStore
+        if backend == "qdrant":
+            store = QdrantVectorStore(url=getattr(args, "qdrant_url", None))
+        elif backend == "hnsw":
+            store = HNSWVectorStore()
+        else:
+            store = InMemoryVectorStore()
+        dense = DenseRetriever(_build_embedder(args), store)
+        base = (
+            dense
+            if name == "dense"
+            else HybridRetriever(
+                [dense, BM25Retriever()], weights=[getattr(args, "dense_weight", 1.0), 1.0]
+            )
+        )
     if getattr(args, "expand_queries", False):
         return MultiQueryRetriever(base)
     return base
@@ -232,7 +311,7 @@ def _build_pipeline(
     documents: Sequence[Document],
     generator: Generator | None = None,
 ) -> RAGPipeline:
-    reranker = CrossTermReranker() if getattr(args, "rerank", False) else None
+    reranker = _build_reranker(args)
     sanitizer = ContextSanitizer() if getattr(args, "sanitize", False) else None
     cache = SemanticCache() if getattr(args, "cache", False) else None
     pipeline = RAGPipeline(

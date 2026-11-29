@@ -324,3 +324,80 @@ def test_ask_stream_prints_the_same_answer(
     assert plain.split("Sources:")[0] in streamed
     assert "Prompt:" in streamed
     assert streamed.split("Sources:")[1] == plain.split("Sources:")[1]
+
+
+def test_cli_embedding_cache_skips_embedding_on_the_second_run(
+    examples_data: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+    from collections.abc import Sequence
+
+    import raglab.cli as cli
+    from raglab.embeddings import HashingEmbedder
+    from raglab.vectormath import Vector
+
+    embedded: list[int] = []
+
+    class _Counting(HashingEmbedder):
+        def embed(self, texts: Sequence[str]) -> list[Vector]:
+            embedded.append(len(texts))
+            return super().embed(texts)
+
+    monkeypatch.setattr(cli, "HashingEmbedder", _Counting)
+    cache = tmp_path / "vectors.sqlite"
+    argv = ["search", "refund", "--data", str(examples_data), "--embedding-cache", str(cache)]
+    assert main(argv) == 0
+    first_run = sum(embedded)
+    assert first_run > 0
+    with sqlite3.connect(cache) as connection:
+        stored = connection.execute("SELECT count(*) FROM embeddings").fetchone()[0]
+    assert stored == first_run - 1
+
+    embedded.clear()
+    assert main(argv) == 0
+    assert embedded == [1]
+
+
+def test_cli_selects_neural_embedder_cross_encoder_and_dense_weight(
+    examples_data: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import raglab.cli as cli
+    from raglab.embeddings import HashingEmbedder
+    from raglab.reranking import CrossTermReranker
+
+    chosen: dict[str, object] = {}
+
+    class _FakeSentenceTransformer(HashingEmbedder):
+        def __init__(self, model_name: str) -> None:
+            super().__init__()
+            chosen["model"] = model_name
+
+    class _FakeCrossEncoder(CrossTermReranker):
+        def __init__(self) -> None:
+            super().__init__()
+            chosen["reranker"] = True
+
+    monkeypatch.setattr(cli, "SentenceTransformerEmbedder", _FakeSentenceTransformer)
+    monkeypatch.setattr(cli, "CrossEncoderReranker", _FakeCrossEncoder)
+    code = main(
+        [
+            "ask",
+            "How long do refunds take?",
+            "--data",
+            str(examples_data),
+            "--embedder",
+            "sentence-transformers",
+            "--embedding-model",
+            "my/model",
+            "--reranker",
+            "cross-encoder",
+            "--dense-weight",
+            "0.5",
+        ]
+    )
+    assert code == 0
+    assert chosen == {"model": "my/model", "reranker": True}
+    assert "refund" in capsys.readouterr().out.lower()
+
+    assert main(["search", "refund", "--data", str(examples_data), "--dense-weight", "-1"]) == 1
+    assert "weights must be finite and non negative" in capsys.readouterr().err
