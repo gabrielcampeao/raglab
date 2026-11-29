@@ -4,13 +4,15 @@
   <p><strong>Modular two stage Retrieval Augmented Generation, hybrid search, and grounding verification for Python.</strong></p>
   <p>
     <a href="https://github.com/gabrielcampeao/raglab/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/release-v1.0.0-0969da?style=flat" alt="Release v1.0.0" /></a>
-    <a href="https://github.com/gabrielcampeao/raglab/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/ci%20workflow-passing-2da44e?style=flat&logo=github" alt="CI workflow passing" /></a>
-    <a href="SECURITY.md"><img src="https://img.shields.io/badge/security%20audit-passing-2da44e?style=flat&logo=github" alt="Security audit passing" /></a>
+    <a href="https://github.com/gabrielcampeao/raglab/actions/workflows/ci.yml"><img src="https://github.com/gabrielcampeao/raglab/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
+    <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%20to%203.13-0969da?style=flat" alt="Python 3.10 to 3.13" /></a>
+    <a href="pyproject.toml"><img src="https://img.shields.io/badge/runtime%20dependencies-0-2da44e?style=flat" alt="Zero runtime dependencies" /></a>
     <a href="pyproject.toml"><img src="https://img.shields.io/badge/mypy-strict-0969da?style=flat" alt="mypy strict" /></a>
     <a href="docs/ecosystem_and_tools.md"><img src="https://img.shields.io/badge/vectors-HNSW%20%C2%B7%20Qdrant%20%C2%B7%20pgvector%20%C2%B7%20Chroma-1f2328?style=flat" alt="Vector stores" /></a>
   </p>
   <p>
     <a href="#5-quick-start">Quickstart</a> ·
+    <a href="#7-http-api">HTTP API</a> ·
     <a href="SECURITY.md">Security</a> ·
     <a href="#1-two-stage-rag-architecture">Architecture</a> ·
     <a href="#3-empirical-benchmarks-and-ablation-charts">Benchmarks</a> ·
@@ -21,11 +23,18 @@
 
 <br />
 
-`raglab` is a modular two stage Retrieval Augmented Generation (RAG) engine, security and verification layer, and SRE benchmark suite in Python.
+`raglab` is a Retrieval Augmented Generation engine written in plain Python. You can read every stage, measure it and swap it out. The core needs nothing beyond the standard library.
 
-It combines a transparent, zero dependency core engine featuring a pure Python **HNSW approximate nearest neighbor index**, **multi hop entity KnowledgeGraph retrieval**, and a **Corrective RAG verification controller** with production connectors for **Qdrant**, **PostgreSQL (`pgvector`)**, **Chroma**, **OpenAI and Ollama neural embeddings**, **Cohere / vLLM / TEI cross encoder rerankers**, **indirect prompt injection sanitization**, **scope isolated semantic caching**, and an **interactive HTTP inspector (`raglab serve`)**. Every stage of the RAG lifecycle is strictly typed (`mypy --strict`), instrumented with latency telemetry, and backed by reproducible ablation benchmarks.
+It covers the whole path from a folder of Markdown files to a cited, verified answer:
 
-Alongside the library, [projects/incident_copilot](projects/incident_copilot/README.md) ships a complete operational system built on `raglab`: an on call SRE Incident Triage and Architecture Copilot for a payment platform (`Atlas Pay`), featuring runbooks, postmortems, architecture decision records, an autonomous question answering playbook, and multi stage evaluation.
+* **Retrieval:** BM25, dense vectors, hybrid fusion (RRF), a pure Python HNSW index, multi hop entity graph search, HyDE, query decomposition and small to big parent and child chunks.
+* **Answer quality:** lexical reranking, Maximal Marginal Relevance, token budgeted prompts, citation checks, abstention on out of scope questions and a Corrective RAG loop that rewrites the query or relaxes filters when the first answer does not hold up.
+* **Safety:** prompt injection and Unicode smuggling filters, a semantic cache isolated per filter scope, and an HTTP server with connection, body, header and time limits.
+* **Production adapters (optional):** Qdrant, PostgreSQL with `pgvector`, Chroma, OpenAI compatible and Ollama embeddings, and Cohere compatible rerankers.
+
+The code is typed with `mypy --strict`, every query records stage latencies, and every number in this README comes from a benchmark script you can rerun.
+
+[projects/incident_copilot](projects/incident_copilot/README.md) shows the library on a realistic workload: an on call assistant for a fictional payment platform (`Atlas Pay`) that answers from runbooks, postmortems and architecture records, and refuses questions its documents cannot answer.
 
 ## 1. Two stage RAG architecture
 
@@ -52,7 +61,7 @@ For mathematical derivations and research studies, read [docs/how_rag_works.md](
 
 ![Production RAG ecosystem map](docs/assets/ecosystem_tooling_map.svg)
 
-`src/raglab/integrations` connects the core pipeline to industry standard vector databases, embedding servers, and neural rerankers through clean `VectorStore`, `Embedder`, and `Reranker` interfaces:
+`src/raglab/integrations` connects the core pipeline to common vector databases, embedding servers, and neural rerankers through the `VectorStore`, `Embedder`, and `Reranker` interfaces:
 
 | Component | Integration class | Capabilities |
 | --- | --- | --- |
@@ -108,7 +117,7 @@ Sweeping flat sentence `max_chars` from `140` to `1400` characters highlights wh
 
 Growing the vector corpus `10x` from `200` to `2000` vectors (`24D` clustered unit embeddings, `k = 5`, `m = 16`, `ef_construction = 48`, `ef_search = 40`) increases exact linear scan latency from `0.53 ms` to `11.68 ms`, while pure Python `HNSWVectorStore` stays between `0.30 ms` and `1.74 ms`, delivering a `6.72x` speedup at `2000` vectors with `0.99` `Recall@5`.
 
-## 4. Flagship system: Atlas Pay Incident Copilot
+## 4. Example system: Atlas Pay Incident Copilot
 
 Located in [projects/incident_copilot](projects/incident_copilot/README.md), `incident_copilot` indexes 12 SRE operational documents (`runbooks/`, `postmortems/`, `architecture/`) and executes an autonomous incident triage playbook that poses operational questions, filters by service and document kind, verifies citations, and refuses out of scope traps:
 
@@ -171,7 +180,7 @@ raglab evaluate --data projects/incident_copilot/corpus --cases projects/inciden
 docker compose -f deploy/compose.yaml up -d
 ```
 
-## 6. Python API and production guardrails
+## 6. Python API
 
 ```python
 from raglab import (
@@ -221,7 +230,53 @@ print(answer.text)
 print(answer.grounding.is_verified, answer.trace.cache_hit, answer.trace.total_ms)
 ```
 
-## 7. Repository structure and documentation map
+## 7. HTTP API
+
+`raglab serve` starts a small JSON API next to the browser inspector. It binds to `127.0.0.1:8000` by default. The server has no authentication of its own, so put it behind a reverse proxy that handles access before you expose it to a network.
+
+| Method and path | Body | Returns |
+| --- | --- | --- |
+| `GET /healthz` | none | `{"status": "ok", "version": "1.0.0", "chunks": 36}` |
+| `GET /` | none | The inspector page |
+| `POST /v1/search` | `{"query": "...", "k": 3, "filters": {"kind": "runbook"}}` | `{"results": [...]}` with ranked chunks |
+| `POST /v1/ask` | `{"question": "...", "k": 3, "filters": {...}}` | Answer, grounding report, trace and sources |
+
+`k` and `filters` are optional. `k` must be an integer from 1 to 50, and filter keys and values must be strings.
+
+```bash
+curl -s http://127.0.0.1:8000/v1/ask \
+  -H "Content-Type: application/json" \
+  -d '{"question": "What burn rate pages Sev1?", "filters": {"kind": "architecture"}}'
+```
+
+```json
+{
+  "question": "What burn rate pages Sev1?",
+  "answer": "... Page immediately (Sev1): `14.4x` error budget burn over both `5 minutes` and `1 hour` ... [1]",
+  "grounding": {"abstained": false, "cited_indices": [1], "invalid_citations": [], "grounded_sentences": 2, "total_sentences": 2, "grounded_ratio": 1.0, "verified": true},
+  "trace": {"retrieval_ms": 0.74, "rerank_ms": 0.0, "generation_ms": 0.12, "total_ms": 1.06, "candidates_retrieved": 2, "candidates_selected": 2, "context_tokens": 195, "cache_hit": false, "ranked_sources": ["architecture/slo_and_burn_rates.md", "architecture/slo_and_burn_rates.md"]},
+  "sources": [{"chunk_id": "architecture/slo_and_burn_rates.md#1", "source": "architecture/slo_and_burn_rates.md", "section": "...", "score": 0.032787, "text": "..."}]
+}
+```
+
+| Situation | Response |
+| --- | --- |
+| Invalid JSON, wrong field types, `k` out of range, body over 256 KiB, empty index | `400` with `{"error": "<reason>"}` |
+| Unknown path | `404` |
+| Unexpected server failure | `500` with a generic message and no internal detail |
+| Language model upstream down or malformed | `502` with a fixed message |
+| More than 64 open connections | `503` |
+| Headers not sent within 20 s, body not sent within 30 s, socket idle for 15 s | Connection closed |
+
+## 8. Known limits
+
+* The core indexes live in memory inside one process. They work well up to tens of thousands of chunks. Beyond that, use the Qdrant, `pgvector` or Chroma adapters.
+* The built in embedders (`HashingEmbedder`, `TfidfEmbedder`) are lexical and do not understand synonyms. Plug in `OpenAIEmbedder` or `OllamaEmbedder` when paraphrases matter.
+* `ExtractiveGenerator` quotes sentences from the sources instead of writing new text. Use `OpenAICompatibleGenerator` for fluent answers and keep `verify_answer` on to catch unsupported claims.
+* Grounding checks measure word overlap, not semantic entailment. They catch invented facts that share no words with the sources, but not every subtle misreading.
+* The HTTP server handles one pipeline call at a time behind a lock and has no authentication. It fits local use, demos and internal tools.
+
+## 9. Repository structure and documentation map
 
 ```text
 raglab/
@@ -250,7 +305,7 @@ raglab/
 │   ├── pipeline.py              Instrumented RAGPipeline with PipelineTrace
 │   ├── cli.py                   Command line interface (ask, search, evaluate, serve)
 │   └── integrations/            Qdrant, pgvector, Chroma, OpenAI/Ollama embedders, Cohere rerank
-├── projects/incident_copilot/   Flagship SRE triage copilot, 12 doc corpus, 24 case benchmark
+├── projects/incident_copilot/   SRE triage copilot, 12 doc corpus, 24 case benchmark
 ├── examples/                    Eight progressive runnable scripts (01_quickstart to 08_hnsw_graph_corrective)
 ├── deploy/compose.yaml          Local Docker stack (Qdrant + PostgreSQL pgvector + Ollama)
 ├── docs/
@@ -265,10 +320,10 @@ raglab/
 ├── SECURITY.md                  Vulnerability reporting policy and RAG threat model
 ├── CODE_OF_CONDUCT.md           Community participation standards
 ├── CONTRIBUTING.md              Development setup, testing gate, and commit rules
-└── tests/                       200+ unit, security, server, Qdrant, CLI, copilot, and SVG tests
+└── tests/                       300 unit, security, server, Qdrant, CLI, copilot, style and SVG tests
 ```
 
-## 8. Verification and engineering standards
+## 10. Verification and engineering standards
 
 ```bash
 ruff format --check .
@@ -278,6 +333,6 @@ pytest --cov
 python scripts/generate_charts.py
 ```
 
-* Complete static type safety (`mypy --strict` + PEP 561 `py.typed` marker) and zero inline comments or docstrings across all Python modules.
+* Static typing with `mypy --strict` and a PEP 561 `py.typed` marker. Python modules carry no comments or docstrings, and a test enforces it.
 * Automated CI gates for `lint`, `typecheck`, `security`, and full `pytest` matrix across Python 3.10, 3.11, 3.12, and 3.13.
-* Conventional Commit workflow enforced via `.githooks/commit-msg`. See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and [CHANGELOG.md](CHANGELOG.md).
+* Conventional Commits checked by `.githooks/commit-msg`. See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and [CHANGELOG.md](CHANGELOG.md).
