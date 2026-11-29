@@ -25,6 +25,9 @@ DEFAULT_BASE_URL = "https://api.openai.com/v1"
 Transport = Callable[[str, dict[str, str], dict[str, Any], float], dict[str, Any]]
 
 
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+
+
 class GenerationError(RuntimeError):
     pass
 
@@ -129,7 +132,10 @@ def urllib_transport(
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            parsed = json.loads(response.read().decode("utf-8"))
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                raise GenerationError(f"Response from {url} exceeded {MAX_RESPONSE_BYTES} bytes")
+            parsed = json.loads(raw.decode("utf-8"))
     except urllib.error.URLError:
         raise
     except (ValueError, OSError, http.client.HTTPException) as error:
@@ -181,8 +187,12 @@ class OpenAICompatibleGenerator(Generator):
         except (urllib.error.URLError, TimeoutError) as error:
             raise GenerationError(f"Request to {url} failed: {error}") from error
         try:
-            return str(data["choices"][0]["message"]["content"]).strip()
+            content = data["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as error:
             raise GenerationError(
                 "The language model API returned an unexpected response"
             ) from error
+        if not isinstance(content, str):
+            # A null content (refusal or tool call) must not become the literal answer "None".
+            raise GenerationError("The language model API returned no text content")
+        return content.strip()

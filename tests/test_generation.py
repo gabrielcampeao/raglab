@@ -120,7 +120,16 @@ def test_openai_generator_wraps_network_errors() -> None:
         generator.generate("q", "p", [])
 
 
-@pytest.mark.parametrize("response", [{}, {"choices": []}, {"choices": [{"message": None}]}])
+@pytest.mark.parametrize(
+    "response",
+    [
+        {},
+        {"choices": []},
+        {"choices": [{"message": None}]},
+        {"choices": [{"message": {"content": None}}]},
+        {"choices": [{"message": {"content": ["parts"]}}]},
+    ],
+)
 def test_openai_generator_rejects_unexpected_responses(response: dict[str, Any]) -> None:
     generator = OpenAICompatibleGenerator(
         "model", api_key="", transport=RecordingTransport(response)
