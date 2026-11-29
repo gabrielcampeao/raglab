@@ -8,6 +8,8 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 * `RAGPipeline.remove(document_ids)` drops every chunk of the given documents, reindexes and clears the semantic cache. It returns the number of chunks removed.
 * `HNSWVectorStore.save(path)` and `HNSWVectorStore.load(path)` persist the graph as validated JSON. Saving is atomic, and a loaded store returns the same results as the original and keeps accepting new vectors.
+* `RAGPipeline.save_index(path)` and `RAGPipeline.load_index(path)` store the chunked corpus as validated JSON, so a restart skips reading and chunking the sources again. A bad file raises the new `IndexFileError`, a `ValueError`, and leaves the pipeline untouched.
+* `raglab serve --index-file PATH` builds the index from `--data` on the first start, loads it on later starts, and saves every write made through the API, so ingested documents survive a restart.
 * `raglab serve --allow-writes` enables `POST /v1/ingest` and `POST /v1/remove`, guarded by a bearer token read from `RAGLAB_WRITE_TOKEN`. Without the flag those routes answer `404`.
 
 ### Changed

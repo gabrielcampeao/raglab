@@ -240,6 +240,15 @@ Use transaction pooling.")])
 pipeline.remove(["runbooks/legacy.md"])
 ```
 
+`save_index` and `load_index` keep the chunked corpus in a JSON file, so a restart skips reading and chunking the source files again. Loading rebuilds the retriever indexes from those chunks, and a bad file raises `IndexFileError` (a `ValueError`) while the pipeline keeps its current contents.
+
+```python
+pipeline.save_index("index/pipeline.json")
+
+restored = RAGPipeline(markdown_aware=True)
+restored.load_index("index/pipeline.json")
+```
+
 `HNSWVectorStore` can be saved to disk and loaded later, so a large graph does not need to be rebuilt on every start. The file is plain JSON, written atomically, and checked on load so a corrupt or edited file raises `ValueError` instead of producing a broken graph.
 
 ```python
@@ -266,9 +275,11 @@ store = HNSWVectorStore.load("index/hnsw.json")
 
 The two write routes are off by default and answer `404` until you turn them on. Set a secret of at least 16 characters in `RAGLAB_WRITE_TOKEN` and start the server with `--allow-writes`. Every write request must then send that secret as a bearer token. One request accepts up to 100 documents, and a document id that already exists replaces the old version.
 
+`--index-file` makes those changes survive a restart. On the first start the server builds the index from `--data` and saves it to that file. On later starts it loads the file and ignores `--data`, and every successful write saves the file again. If saving fails, the change is still live in memory and the route answers `500` so the caller knows the file is behind.
+
 ```bash
 export RAGLAB_WRITE_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-raglab serve --data projects/incident_copilot/corpus --allow-writes
+raglab serve --data projects/incident_copilot/corpus --allow-writes --index-file index.json
 
 curl -s http://127.0.0.1:8000/v1/ingest   -H "Authorization: Bearer $RAGLAB_WRITE_TOKEN"   -H "Content-Type: application/json"   -d '{"documents": [{"id": "runbooks/redis.md", "text": "# Redis
 Flush only the affected keyspace."}]}'
@@ -294,6 +305,7 @@ curl -s http://127.0.0.1:8000/v1/ask \
 | --- | --- |
 | Invalid JSON, wrong field types, `k` out of range, body over 256 KiB, empty index, more than 100 documents | `400` with `{"error": "<reason>"}` |
 | Write route called without the right bearer token | `401` |
+| Write applied but `--index-file` could not be saved | `500` |
 | Unknown path, or a write route while writes are off | `404` |
 | Unexpected server failure | `500` with a generic message and no internal detail |
 | Language model upstream down or malformed | `502` with a fixed message |
@@ -307,7 +319,7 @@ curl -s http://127.0.0.1:8000/v1/ask \
 * `ExtractiveGenerator` quotes sentences from the sources instead of writing new text. Use `OpenAICompatibleGenerator` for fluent answers and keep `verify_answer` on to catch unsupported claims.
 * Grounding checks measure word overlap, not semantic entailment. They catch invented facts that share no words with the sources, but not every subtle misreading.
 * The HTTP server handles one pipeline call at a time behind a lock. Only the optional write routes are authenticated. It fits local use, demos and internal tools.
-* Documents added through `/v1/ingest` or `ingest` live in memory only. Restarting the server rebuilds the index from `--data`, so keep the source files as the system of record.
+* Without `--index-file`, documents added through `/v1/ingest` live in memory only and a restart rebuilds the index from `--data`. With it, the JSON file becomes the record, so back it up like any other data file.
 * Every ingest or removal reindexes the whole corpus, which keeps the indexes simple and exact but makes each write cost grow with corpus size.
 
 ## 9. Repository structure and documentation map
@@ -319,6 +331,7 @@ raglab/
 │   ├── documents.py             Directory loader with metadata.json manifest support
 │   ├── chunking.py              Sentence and ATX Markdown structure aware chunkers
 │   ├── parent_child.py          Small to big ParentChildRetriever hierarchy
+│   ├── persistence.py           Validated JSON index files written atomically
 │   ├── query.py                 Acronym RRF, SubQuestionDecomposer, and HyDERetriever
 │   ├── conversation.py          Multi turn coreference condenser and ConversationalRAG
 │   ├── cache.py                 Scope isolated SemanticCache with TTL and eviction
