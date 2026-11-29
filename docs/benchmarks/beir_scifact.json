@@ -1,0 +1,44 @@
+{
+  "dataset": "scifact",
+  "split": "test",
+  "documents": 5183,
+  "queries": 300,
+  "results": [
+    {
+      "system": "bm25",
+      "ndcg@10": 0.6699,
+      "recall@100": 0.9026,
+      "ms_per_query": 10.1
+    },
+    {
+      "system": "hashing dense",
+      "ndcg@10": 0.4312,
+      "recall@100": 0.6998,
+      "ms_per_query": 303.1
+    },
+    {
+      "system": "hybrid bm25 + hashing",
+      "ndcg@10": 0.5461,
+      "recall@100": 0.8902,
+      "ms_per_query": 317.0
+    },
+    {
+      "system": "bge small dense",
+      "ndcg@10": 0.7127,
+      "recall@100": 0.9417,
+      "ms_per_query": 160.0
+    },
+    {
+      "system": "hybrid bm25 + bge",
+      "ndcg@10": 0.7114,
+      "recall@100": 0.9683,
+      "ms_per_query": 174.7
+    },
+    {
+      "system": "hybrid bm25 + bge + cross encoder top 30",
+      "ndcg@10": 0.6993,
+      "recall@100": 0.9683,
+      "ms_per_query": 1493.5
+    }
+  ]
+}
