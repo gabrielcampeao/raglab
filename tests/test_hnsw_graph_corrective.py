@@ -458,6 +458,7 @@ def test_hnsw_store_round_trips_when_empty(tmp_path: Path) -> None:
         lambda raw: raw["chunks"][0].update(metadata={"k": 1}),
         lambda raw: raw["params"].update(m=1),
         lambda raw: raw.update(rng_state="bad"),
+        lambda raw: raw.update(rng_state={}),
         lambda raw: raw["neighbors"].__setitem__(0, []),
         lambda raw: raw.update(max_level=raw["max_level"] + 1),
     ],

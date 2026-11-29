@@ -354,7 +354,7 @@ class HNSWVectorStore(VectorStore):
         if state is not None:
             try:
                 store._rng.setstate((state[0], tuple(state[1]), state[2]))
-            except (TypeError, ValueError, IndexError, OverflowError) as error:
+            except (TypeError, ValueError, IndexError, KeyError, OverflowError) as error:
                 raise ValueError("Invalid HNSW index file: bad rng_state") from error
         return store
 
