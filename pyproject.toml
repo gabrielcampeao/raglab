@@ -41,6 +41,7 @@ where = ["src"]
 pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = ["integration: needs a live Qdrant, PostgreSQL or Chroma backend"]
 
 [tool.coverage.run]
 source = ["raglab"]

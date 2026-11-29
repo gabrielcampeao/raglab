@@ -57,3 +57,49 @@ jobs:
       - run: python -m pip install --upgrade pip
       - run: pip install -e ".[dev]"
       - run: pytest --cov --cov-report=term
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      qdrant:
+        image: qdrant/qdrant:latest
+        ports:
+          - 6333:6333
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: raglab
+          POSTGRES_DB: raglab
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      RAGLAB_QDRANT_URL: http://localhost:6333
+      RAGLAB_PG_DSN: postgresql://postgres:raglab@localhost:5432/raglab
+      RAGLAB_CHROMA: "1"
+      RAGLAB_REQUIRE_LIVE: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -e ".[dev,postgres,chroma]"
+      - name: Wait for Qdrant
+        run: |
+          python -c "
+          import time, urllib.request
+          for _ in range(60):
+              try:
+                  urllib.request.urlopen('http://localhost:6333/readyz', timeout=2)
+                  break
+              except OSError:
+                  time.sleep(1)
+          else:
+              raise SystemExit('Qdrant did not become ready')
+          "
+      - run: pytest tests/integration -v -rs
