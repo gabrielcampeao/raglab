@@ -7,7 +7,7 @@ These notes record the core architectural tradeoffs behind `raglab` so changes c
 * **Zero runtime dependencies:** Implementing tokenization, feature hashing, TFIDF, Okapi BM25, Reciprocal Rank Fusion, cross feature reranking, Maximal Marginal Relevance, token budgeting, citation verification, and SVG benchmark plotting in pure Python keeps every equation transparent and ensures the package installs cleanly in airgapped or minimal environments.
 * **Two stage precision over single stage recall:** Single stage vector or BM25 lookup struggles on multi document questions and sibling chunk redundancy. Separating candidate generation (`HybridRetriever`) from rescoring (`CrossTermReranker`) and diversification (`diversify_mmr`) mirrors production search stacks at miniature scale.
 * **Explicit abstention and verification:** Every `Answer` carries both a `PipelineTrace` and a `GroundingReport`. A pipeline that scores `1.00` on answerable questions while fabricating citations on out of scope traps is unsafe in production.
-* **Self documenting code:** Python modules omit inline comments and docstrings entirely, relying on small pure functions, frozen dataclasses, and explicit type signatures.
+* **Self documenting code:** Python modules carry no inline comments and private helpers carry no docstrings, relying on small pure functions, frozen dataclasses, and explicit type signatures. Modules and every exported class and function do have docstrings, because a library's users read them in their editor.
 
 ## Summary of technical choices
 

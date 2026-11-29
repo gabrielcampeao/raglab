@@ -93,9 +93,11 @@ Lexical vectorizers (`HashingEmbedder`, `TfidfEmbedder`, `BM25Retriever`) match 
 | **OpenAI `text-embedding-3-small` / `large`** | `1536` / `3072` (Matryoshka `256+`) | `8191` tokens | Trained with Matryoshka Representation Learning so truncating `1536d` to `512d` keeps most retrieval accuracy at one third the storage cost | `OpenAIEmbedder` |
 | **BAAI `bge-m3`** | `1024` | `8192` tokens | Simultaneously outputs dense vectors, learned sparse lexical weights, and multi vector token representations across 100+ languages | `OpenAIEmbedder` (via vLLM / Infinity / TEI) or `OllamaEmbedder` |
 | **`nomic-embed-text-v1.5`** | `768` (Matryoshka `64..768`) | `8192` tokens | Open weights, strong long context retrieval on local CPUs and GPUs | `OllamaEmbedder` |
-| **FastEmbed / SentenceTransformers** | `384` to `1024` | `512` to `8192` | ONNX quantized local execution (`BAAI/bge-small-en-v1.5`) when external API calls are prohibited | Subclass `Embedder.embed` |
+| **SentenceTransformers (`BAAI/bge-small-en-v1.5` and others)** | `384` to `1024` | `512` to `8192` | Local CPU or GPU execution when external API calls are prohibited. BGE models need a query prefix, which the adapter adds automatically | `SentenceTransformerEmbedder` |
 
-Even with strong neural embeddings, **keep `BM25Retriever` in a `HybridRetriever`**. Dense models compress an entire passage into one fixed vector and routinely blur exact alphanumeric identifiers (`SQLSTATE 53300`, `CVE` numbers, SKU codes, function signatures).
+Even with strong neural embeddings, **keep `BM25Retriever` in a `HybridRetriever`**. Dense models compress an entire passage into one fixed vector and routinely blur exact alphanumeric identifiers (`SQLSTATE 53300`, `CVE` numbers, SKU codes, function signatures). The BEIR runs in the README back this up: BM25 plus `bge-small-en-v1.5` has the best recall on SciFact and NFCorpus, while BM25 plus the lexical hashing embedder is worse than BM25 alone.
+
+Wrap any of these models in `CachedEmbedder` so passage vectors persist in a SQLite file. `DenseRetriever` already embeds only new text between writes, and the cache extends that across restarts.
 
 ## 3. Second stage rerankers: bi encoders vs cross encoders
 
@@ -103,6 +105,7 @@ A bi encoder embeds the query and the chunk **independently**, reducing their in
 
 * **Cohere Rerank 3.5 / Jina Reranker / HuggingFace TEI / vLLM `/rerank`:** Supported directly via [CohereCompatibleReranker](../src/raglab/integrations/rerankers.py). Retrieve `20` to `50` candidates with fast Qdrant + BM25 RRF (`~5 ms`), then pass only those `20` candidates to `CohereCompatibleReranker` (`~40` to `90 ms`) before `diversify_mmr`.
 * **ColBERTv2 (Late Interaction):** Precomputes one small vector *per token* rather than one vector per chunk, scoring via sum of maximum cosine similarities (`MaxSim`). Trades higher storage footprint for cross encoder accuracy at near bi encoder speed.
+* **Local cross encoders:** [CrossEncoderReranker](../src/raglab/integrations/sentence_transformers.py) runs `cross-encoder/ms-marco-MiniLM-L-6-v2` or any sentence-transformers cross encoder on your machine and maps its logits to relevance between 0 and 1. On SciFact and NFCorpus the MS MARCO model slightly lowered nDCG@10, a reminder that rerankers trained on web search need validation on your own domain.
 * **`CrossTermReranker` (built into `raglab` core):** Zero network latency lexical span, coverage, and heading matcher for airgapped or sub 20 ms budgets.
 
 ```python

@@ -24,7 +24,7 @@ Alongside the core library, `projects/incident_copilot` ships a complete operati
 
 ## Anti goals
 
-* Comments or docstrings in Python files. Module structure, type annotations, and small functions must carry all intent.
+* Comments in Python files, and docstrings on private helpers. Module structure, type annotations, and small functions carry the intent; only modules and the public API get docstrings, so editors and API references can show them.
 * Marketing prose, vague claims, emojis, hyphens in prose, or em and en dashes anywhere in documentation or commit messages.
 * Synthetic numbers in charts. Every chart in `docs/assets` must render measurements produced by running the repository benchmark script.
 
