@@ -396,7 +396,14 @@ def create_server(
                     HTTPStatus.BAD_GATEWAY,
                     {"error": "The language model service is unavailable"},
                 )
-            except (ValueError, KeyError, TypeError, RuntimeError, json.JSONDecodeError) as error:
+            except (ValueError, RuntimeError) as error:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            except OSError:
+                raise
+            except Exception:
+                # Unexpected failures are server bugs: answer 500 and keep the detail private.
+                self._send_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Internal server error"}
+                )
 
     return _BoundedHTTPServer((host, port), _Handler, max_connections)

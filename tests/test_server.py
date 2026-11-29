@@ -296,3 +296,22 @@ def test_http_server_stays_quiet_when_clients_disconnect(
         server.server_close()
         thread.join(timeout=5)
     assert "Traceback" not in capsys.readouterr().err
+
+
+def test_http_server_answers_500_without_leaking_internal_errors() -> None:
+    class _BrokenPipeline(RAGPipeline):
+        def retrieve(self, *args: Any, **kwargs: Any) -> Any:
+            raise KeyError("secret internal detail")
+
+    server, thread, base = _start(_BrokenPipeline())
+    try:
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            _json_request(f"{base}/v1/search", {"query": "anything"})
+        assert exc_info.value.code == 500
+        body = exc_info.value.read().decode("utf-8")
+        assert "secret" not in body
+        assert json.loads(body) == {"error": "Internal server error"}
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
