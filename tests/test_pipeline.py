@@ -164,3 +164,27 @@ def test_ingest_replaces_chunks_of_a_document_ingested_again() -> None:
     texts = [chunk.text for chunk in pipeline.chunks]
     assert "Refunds take five days." not in texts
     assert "Refunds take ten business days." in texts
+
+
+def test_remove_drops_document_chunks_and_clears_cache() -> None:
+    from raglab.cache import SemanticCache
+
+    cache = SemanticCache()
+    pipeline = RAGPipeline(cache=cache)
+    pipeline.ingest(
+        [
+            Document(id="keep.md", text="Rotate the signing key every ninety days."),
+            Document(id="drop.md", text="Refunds over five hundred dollars need approval."),
+        ]
+    )
+    pipeline.ask("refunds approval")
+    assert cache.lookup("refunds approval") is not None
+
+    assert pipeline.remove(["drop.md", "missing.md"]) == 1
+    assert {chunk.document_id for chunk in pipeline.chunks} == {"keep.md"}
+    assert cache.lookup("refunds approval") is None
+    assert all(hit.chunk.document_id == "keep.md" for hit in pipeline.retrieve("refunds"))
+    assert pipeline.remove(["missing.md"]) == 0
+    assert pipeline.remove(["keep.md"]) == 1
+    with pytest.raises(RuntimeError, match="Ingest documents"):
+        pipeline.retrieve("signing key")

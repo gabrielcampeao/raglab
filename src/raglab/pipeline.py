@@ -123,6 +123,18 @@ class RAGPipeline:
             self.cache.clear()
         return len(new_chunks)
 
+    def remove(self, document_ids: Iterable[str]) -> int:
+        targets = set(document_ids)
+        kept = [chunk for chunk in self._chunks if chunk.document_id not in targets]
+        removed = len(self._chunks) - len(kept)
+        if removed == 0:
+            return 0
+        self._chunks = kept
+        self.retriever.index(self._chunks)
+        if self.cache is not None:
+            self.cache.clear()
+        return removed
+
     def ingest_directory(self, path: str | Path) -> int:
         return self.ingest(load_directory(path))
 
