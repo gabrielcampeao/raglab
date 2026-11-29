@@ -8,7 +8,7 @@ import os
 import urllib.error
 import urllib.request
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 from raglab.chunking import split_sentences
@@ -25,6 +25,7 @@ DEFAULT_SYSTEM_PROMPT = (
 DEFAULT_BASE_URL = "https://api.openai.com/v1"
 
 Transport = Callable[[str, dict[str, str], dict[str, Any], float], dict[str, Any]]
+StreamTransport = Callable[[str, dict[str, str], dict[str, Any], float], Iterator[dict[str, Any]]]
 
 
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -43,6 +44,10 @@ class Generator(ABC):
     def generate(self, question: str, prompt: str, results: Sequence[SearchResult]) -> str:
         """Return the answer text for ``question`` given the built ``prompt`` and ``results``."""
         raise NotImplementedError
+
+    def stream(self, question: str, prompt: str, results: Sequence[SearchResult]) -> Iterator[str]:
+        """Yield the answer in pieces. The default yields :meth:`generate` as one piece."""
+        yield self.generate(question, prompt, results)
 
 
 def _candidate_units(text: str) -> list[str]:
@@ -162,6 +167,44 @@ def urllib_transport(
     return parsed
 
 
+def urllib_stream_transport(
+    url: str, headers: dict[str, str], payload: dict[str, Any], timeout: float
+) -> Iterator[dict[str, Any]]:
+    """POST ``payload`` and yield each JSON event of a server sent events response.
+
+    Stops at the ``[DONE]`` marker. The whole stream is capped at the same byte limit
+    as :func:`urllib_transport`.
+    """
+    request = urllib.request.Request(
+        url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST"
+    )
+    received = 0
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            for raw_line in response:
+                received += len(raw_line)
+                if received > MAX_RESPONSE_BYTES:
+                    raise GenerationError(
+                        f"Response from {url} exceeded {MAX_RESPONSE_BYTES} bytes"
+                    )
+                line = raw_line.decode("utf-8").strip()
+                if not line.startswith("data:"):
+                    continue
+                data = line[len("data:") :].strip()
+                if data == "[DONE]":
+                    return
+                event = json.loads(data)
+                if not isinstance(event, dict):
+                    raise GenerationError("Stream event must be a JSON object")
+                yield event
+    except urllib.error.URLError:
+        raise
+    except (ValueError, OSError, http.client.HTTPException) as error:
+        raise GenerationError(
+            f"Stream from {url} returned an unusable response: {error}"
+        ) from error
+
+
 class OpenAICompatibleGenerator(Generator):
     """Generate answers with any OpenAI compatible chat completions API.
 
@@ -172,6 +215,8 @@ class OpenAICompatibleGenerator(Generator):
         temperature: Sampling temperature.
         timeout: Request timeout in seconds.
         system_prompt: System message sent before the RAG prompt.
+        transport: Replace the HTTP call of :meth:`generate`, mainly for tests.
+        stream_transport: Replace the HTTP call of :meth:`stream`, mainly for tests.
     """
 
     def __init__(
@@ -184,6 +229,7 @@ class OpenAICompatibleGenerator(Generator):
         timeout: float = 60.0,
         system_prompt: str = DEFAULT_SYSTEM_PROMPT,
         transport: Transport | None = None,
+        stream_transport: StreamTransport | None = None,
     ) -> None:
         self.model = model
         self.base_url = (base_url or os.environ.get("OPENAI_BASE_URL") or DEFAULT_BASE_URL).rstrip(
@@ -194,6 +240,13 @@ class OpenAICompatibleGenerator(Generator):
         self.timeout = timeout
         self.system_prompt = system_prompt
         self._transport = transport or urllib_transport
+        self._stream_transport = stream_transport or urllib_stream_transport
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        return headers
 
     def build_payload(self, prompt: str) -> dict[str, Any]:
         """Return the JSON body sent to ``/chat/completions`` for ``prompt``."""
@@ -207,12 +260,9 @@ class OpenAICompatibleGenerator(Generator):
         }
 
     def generate(self, question: str, prompt: str, results: Sequence[SearchResult]) -> str:
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
         url = f"{self.base_url}/chat/completions"
         try:
-            data = self._transport(url, headers, self.build_payload(prompt), self.timeout)
+            data = self._transport(url, self._headers(), self.build_payload(prompt), self.timeout)
         except (urllib.error.URLError, TimeoutError) as error:
             raise GenerationError(f"Request to {url} failed: {error}") from error
         try:
@@ -224,3 +274,30 @@ class OpenAICompatibleGenerator(Generator):
         if not isinstance(content, str):
             raise GenerationError("The language model API returned no text content")
         return content.strip()
+
+    def stream(self, question: str, prompt: str, results: Sequence[SearchResult]) -> Iterator[str]:
+        """Yield answer pieces from the API's streaming mode as they arrive."""
+        url = f"{self.base_url}/chat/completions"
+        payload = {**self.build_payload(prompt), "stream": True}
+        produced = False
+        try:
+            for event in self._stream_transport(url, self._headers(), payload, self.timeout):
+                try:
+                    choices = event["choices"]
+                    delta = choices[0].get("delta", {}) if choices else {}
+                    piece = delta.get("content")
+                except (KeyError, IndexError, TypeError, AttributeError) as error:
+                    raise GenerationError(
+                        "The language model API returned an unexpected stream event"
+                    ) from error
+                if piece is None:
+                    continue
+                if not isinstance(piece, str):
+                    raise GenerationError("The language model API streamed non text content")
+                if piece:
+                    produced = True
+                    yield piece
+        except (urllib.error.URLError, TimeoutError) as error:
+            raise GenerationError(f"Request to {url} failed: {error}") from error
+        if not produced:
+            raise GenerationError("The language model API returned no text content")

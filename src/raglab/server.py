@@ -11,6 +11,7 @@ import socket
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import asdict
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,7 +21,7 @@ from typing import Any
 from raglab._version import __version__
 from raglab.generation import GenerationError
 from raglab.models import Document
-from raglab.pipeline import RAGPipeline
+from raglab.pipeline import Answer, RAGPipeline
 
 MAX_BODY_BYTES = 262_144
 MAX_K = 50
@@ -226,6 +227,25 @@ def _parse_document_ids(raw: Any) -> list[str]:
     return list(raw)
 
 
+def _answer_payload(answer: Answer) -> dict[str, Any]:
+    return {
+        "question": answer.question,
+        "answer": answer.text,
+        "grounding": {**asdict(answer.grounding), "verified": answer.grounding.is_verified},
+        "trace": asdict(answer.trace),
+        "sources": [
+            {
+                "chunk_id": item.chunk.id,
+                "source": item.chunk.source,
+                "section": item.chunk.metadata.get("section", ""),
+                "score": round(item.score, 6),
+                "text": item.chunk.text,
+            }
+            for item in answer.sources
+        ],
+    }
+
+
 _BUSY_BODY = b'{"error": "Server is too busy"}'
 _BUSY_RESPONSE = (
     b"HTTP/1.1 503 Service Unavailable\r\n"
@@ -424,6 +444,30 @@ def create_server(
                 return
             self._send_json(HTTPStatus.OK, {**result, "total_chunks": total})
 
+        def _send_event(self, name: str, payload: dict[str, Any]) -> None:
+            self.wfile.write(f"event: {name}\ndata: {json.dumps(payload)}\n\n".encode())
+            self.wfile.flush()
+
+        def _stream_events(self, first: str | Answer, events: Iterator[str | Answer]) -> None:
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            item = first
+            try:
+                while not isinstance(item, Answer):
+                    self._send_event("delta", {"text": item})
+                    item = next(events)
+                self._send_event("answer", _answer_payload(item))
+            except OSError:
+                raise
+            except GenerationError:
+                self._send_event("error", {"error": "The language model service is unavailable"})
+            except Exception:
+                self._send_event("error", {"error": "Internal server error"})
+
         def do_POST(self) -> None:
             writes_enabled = expected_auth is not None
             if self.route in WRITE_ROUTES and writes_enabled:
@@ -471,30 +515,21 @@ def create_server(
                     return
 
                 question = _require_text(body, "question")
+                stream = body.get("stream", False)
+                if not isinstance(stream, bool):
+                    raise ValueError("'stream' must be a boolean")
+                if stream:
+                    with lock:
+                        events = pipeline.ask_stream(question, k=k_val, filters=filters)
+                        try:
+                            first = next(events)
+                            self._stream_events(first, events)
+                        finally:
+                            events.close()
+                    return
                 with lock:
                     answer = pipeline.ask(question, k=k_val, filters=filters)
-                self._send_json(
-                    HTTPStatus.OK,
-                    {
-                        "question": answer.question,
-                        "answer": answer.text,
-                        "grounding": {
-                            **asdict(answer.grounding),
-                            "verified": answer.grounding.is_verified,
-                        },
-                        "trace": asdict(answer.trace),
-                        "sources": [
-                            {
-                                "chunk_id": item.chunk.id,
-                                "source": item.chunk.source,
-                                "section": item.chunk.metadata.get("section", ""),
-                                "score": round(item.score, 6),
-                                "text": item.chunk.text,
-                            }
-                            for item in answer.sources
-                        ],
-                    },
-                )
+                self._send_json(HTTPStatus.OK, _answer_payload(answer))
             except GenerationError:
                 self._send_json(
                     HTTPStatus.BAD_GATEWAY,

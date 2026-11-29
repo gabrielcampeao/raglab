@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Generator as GeneratorType
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,6 +65,22 @@ class Answer:
     prompt: str
     grounding: GroundingReport
     trace: PipelineTrace
+
+
+@dataclass(frozen=True)
+class _PreparedQuestion:
+    question: str
+    probe: str
+    filters: MetadataFilter | None
+    cacheable: bool
+    selected: list[SearchResult]
+    prompt: str
+    context_tokens: int
+    ranked_sources: tuple[str, ...]
+    raw_count: int
+    retrieval_ms: float
+    rerank_ms: float
+    started: float
 
 
 class RAGPipeline:
@@ -330,6 +347,58 @@ class RAGPipeline:
             ValueError: If the question is empty.
             RuntimeError: If nothing has been ingested.
         """
+        prepared = self._prepare(question, k, filters, retrieval_query, use_cache)
+        if isinstance(prepared, Answer):
+            return prepared
+        start_generation = time.perf_counter()
+        text = self.generator.generate(question, prepared.prompt, prepared.selected)
+        return self._finish(prepared, text, (time.perf_counter() - start_generation) * 1000.0)
+
+    def ask_stream(
+        self,
+        question: str,
+        k: int | None = None,
+        *,
+        filters: MetadataFilter | None = None,
+        retrieval_query: str | None = None,
+        use_cache: bool = True,
+    ) -> GeneratorType[str | Answer, None, None]:
+        """Answer like :meth:`ask`, yielding text pieces as the generator produces them.
+
+        Every item before the last one is a ``str`` piece of the answer. The last item
+        is the complete :class:`Answer`, with the grounding report computed on the full
+        text. A cache hit yields the cached text as one piece. Validation errors are
+        raised on the first ``next()`` call, before any text is produced.
+
+        Args:
+            question: Question to answer.
+            k: Number of sources, defaults to ``top_k``.
+            filters: Exact match metadata filters.
+            retrieval_query: Search with this text instead of ``question``.
+            use_cache: Set to ``False`` to bypass the semantic cache.
+        """
+        prepared = self._prepare(question, k, filters, retrieval_query, use_cache)
+        if isinstance(prepared, Answer):
+            yield prepared.text
+            yield prepared
+            return
+        pieces: list[str] = []
+        start_generation = time.perf_counter()
+        for piece in self.generator.stream(question, prepared.prompt, prepared.selected):
+            if piece:
+                pieces.append(piece)
+                yield piece
+        generation_ms = (time.perf_counter() - start_generation) * 1000.0
+        yield self._finish(prepared, "".join(pieces).strip(), generation_ms)
+
+    def _prepare(
+        self,
+        question: str,
+        k: int | None,
+        filters: MetadataFilter | None,
+        retrieval_query: str | None,
+        use_cache: bool,
+    ) -> _PreparedQuestion | Answer:
         if not question.strip():
             raise ValueError("The question must not be empty")
         if not self._chunks:
@@ -357,36 +426,44 @@ class RAGPipeline:
         if self.reorder_context and len(selected) > 2:
             selected = reorder_lost_in_middle(selected)
         formatted_context = format_context(selected)
-        prompt = build_prompt(question, selected, self.template)
-        context_tokens = estimate_tokens(formatted_context) if selected else 0
-
-        start_generation = time.perf_counter()
-        text = self.generator.generate(question, prompt, selected)
-        generation_ms = (time.perf_counter() - start_generation) * 1000.0
-
-        grounding = verify_answer(text, selected)
-        total_ms = (time.perf_counter() - ask_start) * 1000.0
-        trace = PipelineTrace(
+        return _PreparedQuestion(
+            question=question,
+            probe=probe,
+            filters=filters,
+            cacheable=cacheable,
+            selected=selected,
+            prompt=build_prompt(question, selected, self.template),
+            context_tokens=estimate_tokens(formatted_context) if selected else 0,
+            ranked_sources=ranked_sources,
+            raw_count=raw_count,
             retrieval_ms=retrieval_ms,
             rerank_ms=rerank_ms,
+            started=ask_start,
+        )
+
+    def _finish(self, prepared: _PreparedQuestion, text: str, generation_ms: float) -> Answer:
+        grounding = verify_answer(text, prepared.selected)
+        trace = PipelineTrace(
+            retrieval_ms=prepared.retrieval_ms,
+            rerank_ms=prepared.rerank_ms,
             generation_ms=generation_ms,
-            total_ms=total_ms,
-            candidates_retrieved=raw_count,
-            candidates_selected=len(selected),
-            context_tokens=context_tokens,
+            total_ms=(time.perf_counter() - prepared.started) * 1000.0,
+            candidates_retrieved=prepared.raw_count,
+            candidates_selected=len(prepared.selected),
+            context_tokens=prepared.context_tokens,
             cache_hit=False,
-            ranked_sources=ranked_sources,
+            ranked_sources=prepared.ranked_sources,
         )
         answer = Answer(
-            question=question,
+            question=prepared.question,
             text=text,
-            sources=tuple(selected),
-            prompt=prompt,
+            sources=tuple(prepared.selected),
+            prompt=prepared.prompt,
             grounding=grounding,
             trace=trace,
         )
-        if cacheable and self.cache is not None:
-            self.cache.store(probe, answer, filters=filters)
+        if prepared.cacheable and self.cache is not None:
+            self.cache.store(prepared.probe, answer, filters=prepared.filters)
         if self.trace_sink is not None:
-            self.trace_sink.record(build_trace_event(answer, filters))
+            self.trace_sink.record(build_trace_event(answer, prepared.filters))
         return answer

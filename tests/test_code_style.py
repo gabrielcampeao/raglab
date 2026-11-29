@@ -47,7 +47,8 @@ def _public_objects() -> list[tuple[str, object]]:
     for module in (raglab, raglab.integrations):
         for name in module.__all__:
             value = getattr(module, name)
-            if inspect.isclass(value) or inspect.isfunction(value):
+            is_own = getattr(value, "__module__", "").startswith("raglab")
+            if is_own and (inspect.isclass(value) or inspect.isfunction(value)):
                 objects.append((name, value))
     return objects
 
