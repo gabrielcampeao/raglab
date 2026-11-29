@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import heapq
+import json
 import math
+import os
 import random
+import tempfile
 from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
 
 from raglab.models import Chunk, SearchResult
 from raglab.vectormath import Vector, _fast_dot, norm, normalize
@@ -13,6 +18,45 @@ from raglab.vectorstore import (
     _validated_query,
     _validated_vectors,
 )
+
+FORMAT_NAME = "raglab.hnsw"
+FORMAT_VERSION = 1
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ValueError(f"Invalid HNSW index file: {message}")
+
+
+def _string_map(raw: Any, label: str) -> dict[str, str]:
+    _require(isinstance(raw, dict), f"{label} must be an object")
+    _require(
+        all(isinstance(key, str) and isinstance(value, str) for key, value in raw.items()),
+        f"{label} must map strings to strings",
+    )
+    return dict(raw)
+
+
+def _parse_chunk(raw: Any) -> Chunk:
+    _require(isinstance(raw, dict), "each chunk must be an object")
+    for name in ("id", "text", "document_id"):
+        _require(isinstance(raw.get(name), str), f"chunk {name} must be a string")
+    position = raw.get("position")
+    _require(
+        isinstance(position, int) and not isinstance(position, bool) and position >= 0,
+        "chunk position must be a non negative integer",
+    )
+    return Chunk(
+        id=raw["id"],
+        text=raw["text"],
+        document_id=raw["document_id"],
+        position=position,
+        metadata=_string_map(raw.get("metadata", {}), "chunk metadata"),
+    )
+
+
+def _is_index(value: Any, size: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value < size
 
 
 def _cosine_distance(first: Sequence[float], second: Sequence[float]) -> float:
@@ -183,6 +227,136 @@ class HNSWVectorStore(VectorStore):
         self._entry_point = None
         self._max_level = -1
         self._rng = random.Random(self._seed)
+
+    def save(self, path: str | Path) -> None:
+        payload = {
+            "format": FORMAT_NAME,
+            "version": FORMAT_VERSION,
+            "params": {
+                "m": self.m,
+                "ef_construction": self.ef_construction,
+                "ef_search": self.ef_search,
+                "seed": self._seed,
+            },
+            "entry_point": self._entry_point,
+            "max_level": self._max_level,
+            "rng_state": self._rng.getstate(),
+            "chunks": [
+                {
+                    "id": chunk.id,
+                    "text": chunk.text,
+                    "document_id": chunk.document_id,
+                    "position": chunk.position,
+                    "metadata": chunk.metadata,
+                }
+                for chunk in self._chunks
+            ],
+            "vectors": self._vectors,
+            "neighbors": self._neighbors,
+        }
+        target = Path(path)
+        handle, temp_name = tempfile.mkstemp(
+            dir=target.parent if str(target.parent) else ".",
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+        )
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                json.dump(payload, stream, allow_nan=False, separators=(",", ":"))
+            os.replace(temp_name, target)
+        except BaseException:
+            Path(temp_name).unlink(missing_ok=True)
+            raise
+
+    @classmethod
+    def load(cls, path: str | Path) -> HNSWVectorStore:
+        try:
+            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        except json.JSONDecodeError as error:
+            raise ValueError(f"Invalid HNSW index file: {error}") from error
+        _require(isinstance(raw, dict), "top level must be an object")
+        _require(raw.get("format") == FORMAT_NAME, "unknown format")
+        _require(raw.get("version") == FORMAT_VERSION, "unsupported version")
+        params = raw.get("params")
+        _require(isinstance(params, dict), "params must be an object")
+        for name in ("m", "ef_construction", "ef_search", "seed"):
+            value = params.get(name)
+            _require(
+                isinstance(value, int) and not isinstance(value, bool),
+                f"{name} must be an integer",
+            )
+        store = cls(
+            m=params["m"],
+            ef_construction=params["ef_construction"],
+            ef_search=params["ef_search"],
+            seed=params["seed"],
+        )
+        raw_chunks = raw.get("chunks")
+        raw_vectors = raw.get("vectors")
+        raw_neighbors = raw.get("neighbors")
+        _require(isinstance(raw_chunks, list), "chunks must be a list")
+        _require(isinstance(raw_vectors, list), "vectors must be a list")
+        _require(isinstance(raw_neighbors, list), "neighbors must be a list")
+        size = len(raw_chunks)
+        _require(len(raw_vectors) == size, "vectors and chunks differ in length")
+        _require(len(raw_neighbors) == size, "neighbors and chunks differ in length")
+        chunks = [_parse_chunk(item) for item in raw_chunks]
+        _require(
+            all(isinstance(vector, list) for vector in raw_vectors), "each vector must be a list"
+        )
+        try:
+            checked = _validated_vectors(raw_vectors, None)
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"Invalid HNSW index file: {error}") from error
+        vectors = [
+            vector if abs(norm(vector) - 1.0) < 1e-9 else normalize(vector) for vector in checked
+        ]
+        max_level = raw.get("max_level")
+        entry_point = raw.get("entry_point")
+        if size == 0:
+            _require(entry_point is None, "empty index cannot have an entry point")
+        else:
+            _require(_is_index(entry_point, size), "entry point out of range")
+            _require(
+                isinstance(max_level, int) and not isinstance(max_level, bool) and max_level >= 0,
+                "max_level must be a non negative integer",
+            )
+        neighbors: list[list[list[int]]] = []
+        for node_links in raw_neighbors:
+            _require(
+                isinstance(node_links, list) and len(node_links) > 0,
+                "each node needs at least one layer",
+            )
+            layers: list[list[int]] = []
+            for layer in node_links:
+                _require(isinstance(layer, list), "each layer must be a list")
+                _require(all(_is_index(peer, size) for peer in layer), "neighbor out of range")
+                layers.append(list(layer))
+            neighbors.append(layers)
+        if size:
+            _require(
+                all(len(layers) <= max_level + 1 for layers in neighbors),
+                "node level exceeds max_level",
+            )
+            _require(len(neighbors[entry_point]) == max_level + 1, "entry point is not on top")
+            for node_id, layers in enumerate(neighbors):
+                for layer, peers in enumerate(layers):
+                    _require(
+                        all(len(neighbors[peer]) > layer for peer in peers),
+                        f"node {node_id} links to a peer missing layer {layer}",
+                    )
+        store._chunks = chunks
+        store._vectors = vectors
+        store._neighbors = neighbors
+        store._entry_point = entry_point
+        store._max_level = max_level if size else -1
+        state = raw.get("rng_state")
+        if state is not None:
+            try:
+                store._rng.setstate((state[0], tuple(state[1]), state[2]))
+            except (TypeError, ValueError, IndexError, OverflowError) as error:
+                raise ValueError("Invalid HNSW index file: bad rng_state") from error
+        return store
 
     def search(
         self,

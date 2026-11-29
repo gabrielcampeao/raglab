@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import random
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -394,3 +395,88 @@ def test_corrective_rag_uses_rrf_gate_for_interleave_multi_query() -> None:
     )
 
     assert _resolve_min_top_score(pipeline, None) == 0.01
+
+
+def _built_store(count: int = 60) -> tuple[HNSWVectorStore, list[list[float]]]:
+    rng = random.Random(7)
+    vectors = [[rng.uniform(-1.0, 1.0) for _ in range(8)] for _ in range(count)]
+    chunks = [
+        Chunk(
+            id=f"c{index}",
+            text=f"text {index}",
+            document_id=f"d{index % 5}",
+            position=index,
+            metadata={"team": "a" if index % 2 else "b"},
+        )
+        for index in range(count)
+    ]
+    store = HNSWVectorStore(m=6, ef_construction=32, ef_search=24, seed=3)
+    store.add(chunks, vectors)
+    return store, vectors
+
+
+def test_hnsw_store_round_trips_through_disk(tmp_path: Path) -> None:
+    store, vectors = _built_store()
+    target = tmp_path / "index.json"
+    store.save(target)
+    loaded = HNSWVectorStore.load(target)
+
+    assert len(loaded) == len(store)
+    assert loaded.max_level == store.max_level
+    assert (loaded.m, loaded.ef_construction, loaded.ef_search) == (6, 32, 24)
+    for query in vectors[:10]:
+        assert loaded.search(query, 5) == store.search(query, 5)
+        assert loaded.search(query, 3, filters={"team": "a"}) == store.search(
+            query, 3, filters={"team": "a"}
+        )
+
+    extra = Chunk(id="new", text="new", document_id="dx", position=0)
+    store.add([extra], [vectors[0]])
+    loaded.add([extra], [vectors[0]])
+    assert loaded.search(vectors[0], 4) == store.search(vectors[0], 4)
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_hnsw_store_round_trips_when_empty(tmp_path: Path) -> None:
+    target = tmp_path / "empty.json"
+    HNSWVectorStore().save(target)
+    loaded = HNSWVectorStore.load(target)
+    assert len(loaded) == 0
+    assert loaded.search([1.0, 0.0], 3) == []
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda raw: raw.update(format="other"),
+        lambda raw: raw.update(version=99),
+        lambda raw: raw["neighbors"][0][0].append(10_000),
+        lambda raw: raw["vectors"][0].__setitem__(0, "x"),
+        lambda raw: raw["vectors"].pop(),
+        lambda raw: raw.update(entry_point=-1),
+        lambda raw: raw["chunks"][0].update(position=True),
+        lambda raw: raw["chunks"][0].update(metadata={"k": 1}),
+        lambda raw: raw["params"].update(m=1),
+        lambda raw: raw.update(rng_state="bad"),
+        lambda raw: raw["neighbors"].__setitem__(0, []),
+        lambda raw: raw.update(max_level=raw["max_level"] + 1),
+    ],
+)
+def test_hnsw_load_rejects_corrupt_files(tmp_path: Path, mutate: Any) -> None:
+    import json
+
+    store, _ = _built_store(20)
+    target = tmp_path / "index.json"
+    store.save(target)
+    raw = json.loads(target.read_text(encoding="utf-8"))
+    mutate(raw)
+    target.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(ValueError):
+        HNSWVectorStore.load(target)
+
+
+def test_hnsw_load_rejects_non_json(tmp_path: Path) -> None:
+    target = tmp_path / "index.json"
+    target.write_text("{not json", encoding="utf-8")
+    with pytest.raises(ValueError, match="Invalid HNSW index file"):
+        HNSWVectorStore.load(target)
