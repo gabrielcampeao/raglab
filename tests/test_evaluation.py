@@ -186,3 +186,31 @@ def test_load_cases_rejects_non_list_sources_and_non_string_questions(
 
     with pytest.raises(ValueError):
         load_cases(path)
+
+
+@pytest.mark.parametrize(
+    ("case", "message"),
+    [
+        ({"question": "q", "relevant_sources": ["a"], "answerable": "false"}, "answerable"),
+        ({"question": "q", "relevant_sources": [], "answerable": True}, "relevant"),
+        ({"question": "q", "relevant_sources": []}, "relevant"),
+    ],
+)
+def test_load_cases_rejects_ambiguous_answerability(
+    tmp_path: Path, case: dict[str, object], message: str
+) -> None:
+    path = tmp_path / "cases.json"
+    path.write_text(json.dumps([case]), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=message):
+        load_cases(path)
+
+
+def test_load_cases_accepts_unanswerable_case_without_sources(tmp_path: Path) -> None:
+    path = tmp_path / "cases.json"
+    path.write_text(
+        json.dumps([{"question": "q", "relevant_sources": [], "answerable": False}]),
+        encoding="utf-8",
+    )
+
+    assert load_cases(path)[0].answerable is False

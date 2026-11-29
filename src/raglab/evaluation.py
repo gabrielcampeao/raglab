@@ -230,7 +230,11 @@ def load_cases(path: str | Path) -> list[EvalCase]:
         if not isinstance(sources, list) or not all(isinstance(src, str) for src in sources):
             raise ValueError(f"Case {index} 'relevant_sources' must be a list of strings")
         category = str(item.get("category", "general"))
-        answerable = bool(item.get("answerable", True))
+        answerable = item.get("answerable", True)
+        if not isinstance(answerable, bool):
+            raise ValueError(f"Case {index} 'answerable' must be true or false")
+        if answerable and not sources:
+            raise ValueError(f"Case {index} is answerable but lists no relevant sources")
         filters = _parse_filters(item.get("filters"), index)
         cases.append(
             EvalCase(
