@@ -230,9 +230,28 @@ print(answer.text)
 print(answer.grounding.is_verified, answer.trace.cache_hit, answer.trace.total_ms)
 ```
 
+Keep the index current without rebuilding it from scratch. Ingesting a document again under the same id replaces its old chunks, and `remove` drops a document entirely. Both clear the semantic cache.
+
+```python
+from raglab import Document
+
+pipeline.ingest([Document(id="runbooks/pg.md", text="# Postgres
+Use transaction pooling.")])
+pipeline.remove(["runbooks/legacy.md"])
+```
+
+`HNSWVectorStore` can be saved to disk and loaded later, so a large graph does not need to be rebuilt on every start. The file is plain JSON, written atomically, and checked on load so a corrupt or edited file raises `ValueError` instead of producing a broken graph.
+
+```python
+from raglab import HNSWVectorStore
+
+store.save("index/hnsw.json")
+store = HNSWVectorStore.load("index/hnsw.json")
+```
+
 ## 7. HTTP API
 
-`raglab serve` starts a small JSON API next to the browser inspector. It binds to `127.0.0.1:8000` by default. The server has no authentication of its own, so put it behind a reverse proxy that handles access before you expose it to a network.
+`raglab serve` starts a small JSON API next to the browser inspector. It binds to `127.0.0.1:8000` by default. Read routes have no authentication of their own, so put the server behind a reverse proxy that handles access before you expose it to a network.
 
 | Method and path | Body | Returns |
 | --- | --- | --- |
@@ -240,8 +259,20 @@ print(answer.grounding.is_verified, answer.trace.cache_hit, answer.trace.total_m
 | `GET /` | none | The inspector page |
 | `POST /v1/search` | `{"query": "...", "k": 3, "filters": {"kind": "runbook"}}` | `{"results": [...]}` with ranked chunks |
 | `POST /v1/ask` | `{"question": "...", "k": 3, "filters": {...}}` | Answer, grounding report, trace and sources |
+| `POST /v1/ingest` | `{"documents": [{"id": "...", "text": "...", "metadata": {...}}]}` | `{"chunks_added": 2, "total_chunks": 38}` |
+| `POST /v1/remove` | `{"document_ids": ["..."]}` | `{"chunks_removed": 2, "total_chunks": 36}` |
 
 `k` and `filters` are optional. `k` must be an integer from 1 to 50, and filter keys and values must be strings.
+
+The two write routes are off by default and answer `404` until you turn them on. Set a secret of at least 16 characters in `RAGLAB_WRITE_TOKEN` and start the server with `--allow-writes`. Every write request must then send that secret as a bearer token. One request accepts up to 100 documents, and a document id that already exists replaces the old version.
+
+```bash
+export RAGLAB_WRITE_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+raglab serve --data projects/incident_copilot/corpus --allow-writes
+
+curl -s http://127.0.0.1:8000/v1/ingest   -H "Authorization: Bearer $RAGLAB_WRITE_TOKEN"   -H "Content-Type: application/json"   -d '{"documents": [{"id": "runbooks/redis.md", "text": "# Redis
+Flush only the affected keyspace."}]}'
+```
 
 ```bash
 curl -s http://127.0.0.1:8000/v1/ask \
@@ -261,8 +292,9 @@ curl -s http://127.0.0.1:8000/v1/ask \
 
 | Situation | Response |
 | --- | --- |
-| Invalid JSON, wrong field types, `k` out of range, body over 256 KiB, empty index | `400` with `{"error": "<reason>"}` |
-| Unknown path | `404` |
+| Invalid JSON, wrong field types, `k` out of range, body over 256 KiB, empty index, more than 100 documents | `400` with `{"error": "<reason>"}` |
+| Write route called without the right bearer token | `401` |
+| Unknown path, or a write route while writes are off | `404` |
 | Unexpected server failure | `500` with a generic message and no internal detail |
 | Language model upstream down or malformed | `502` with a fixed message |
 | More than 64 open connections | `503` |
@@ -274,7 +306,9 @@ curl -s http://127.0.0.1:8000/v1/ask \
 * The built in embedders (`HashingEmbedder`, `TfidfEmbedder`) are lexical and do not understand synonyms. Plug in `OpenAIEmbedder` or `OllamaEmbedder` when paraphrases matter.
 * `ExtractiveGenerator` quotes sentences from the sources instead of writing new text. Use `OpenAICompatibleGenerator` for fluent answers and keep `verify_answer` on to catch unsupported claims.
 * Grounding checks measure word overlap, not semantic entailment. They catch invented facts that share no words with the sources, but not every subtle misreading.
-* The HTTP server handles one pipeline call at a time behind a lock and has no authentication. It fits local use, demos and internal tools.
+* The HTTP server handles one pipeline call at a time behind a lock. Only the optional write routes are authenticated. It fits local use, demos and internal tools.
+* Documents added through `/v1/ingest` or `ingest` live in memory only. Restarting the server rebuilds the index from `--data`, so keep the source files as the system of record.
+* Every ingest or removal reindexes the whole corpus, which keeps the indexes simple and exact but makes each write cost grow with corpus size.
 
 ## 9. Repository structure and documentation map
 

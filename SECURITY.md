@@ -48,4 +48,10 @@ Naive semantic caches index only the query embedding, allowing User B querying u
 * Unexpected failures answer `500` with a generic message, and upstream model errors answer `502`, so neither leaks stack traces, URLs or credentials.
 * Every response sends `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. The inspector page ships a strict Content Security Policy.
 
-The server has no authentication. Bind it to `127.0.0.1` (the default) or put it behind a reverse proxy that enforces access control.
+* The write routes `/v1/ingest` and `/v1/remove` do not exist unless the operator passes `--allow-writes` with a `RAGLAB_WRITE_TOKEN` of at least 16 characters. The token is read from the environment so it never shows up in the process list, and it is compared in constant time. A missing or wrong token answers `401` before the body is read, and one request holds at most 100 documents.
+
+Read routes have no authentication. Bind the server to `127.0.0.1` (the default) or put it behind a reverse proxy that enforces access control. The bearer token travels in clear text over plain HTTP, so terminate TLS at that proxy whenever writes are enabled beyond localhost.
+
+### 6. Index files (`src/raglab/hnsw.py`)
+
+`HNSWVectorStore.save` writes plain JSON, never pickle, so loading a file cannot run code. `load` checks the format tag, every type, vector widths, finite values and every neighbor index before it builds the graph, and raises `ValueError` on anything out of place. Index files hold the full chunk text, so protect them like the source documents.

@@ -4,6 +4,12 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+### Added
+
+* `RAGPipeline.remove(document_ids)` drops every chunk of the given documents, reindexes and clears the semantic cache. It returns the number of chunks removed.
+* `HNSWVectorStore.save(path)` and `HNSWVectorStore.load(path)` persist the graph as validated JSON. Saving is atomic, and a loaded store returns the same results as the original and keeps accepting new vectors.
+* `raglab serve --allow-writes` enables `POST /v1/ingest` and `POST /v1/remove`, guarded by a bearer token read from `RAGLAB_WRITE_TOKEN`. Without the flag those routes answer `404`.
+
 ### Changed
 
 * `load_directory` skips files inside hidden folders such as `.git` or `.cache` while still loading dotfiles placed in visible folders, and a file that is not valid UTF 8 now raises a `ValueError` naming that file instead of a bare decode error.
