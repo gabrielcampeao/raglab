@@ -45,6 +45,7 @@ Naive semantic caches index only the query embedding, allowing User B querying u
 * At most 64 concurrent connections. Extra clients get `503` right away, without blocking the accept loop.
 * Request bodies are capped at 256 KiB and must arrive within 30 seconds. Request line and headers must arrive within 20 seconds, and idle sockets close after 15 seconds.
 * `k` is limited to 1 through 50, and filters must be flat string maps.
+* Streaming answers are generated under the pipeline lock by a worker that fills a queue, and the handler writes to the client outside that lock. A client that stops reading cannot block other requests, and every stream ends within 120 seconds.
 * Unexpected failures answer `500` with a generic message, and upstream model errors answer `502`, so neither leaks stack traces, URLs or credentials.
 * Every response sends `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. The inspector page ships a strict Content Security Policy.
 

@@ -70,8 +70,11 @@ For mathematical derivations and research studies, read [docs/how_rag_works.md](
 | **Chroma** | [ChromaVectorStore](src/raglab/integrations/chroma.py) | Supports `EphemeralClient`, `PersistentClient`, and `HttpClient` with cosine HNSW space and compound `$and` / `$eq` filters |
 | **OpenAI / vLLM / LiteLLM Embeddings** | [OpenAIEmbedder](src/raglab/integrations/embeddings.py) | Calls `/v1/embeddings` (`text-embedding-3-small`, `text-embedding-3-large`, `BAAI/bge-m3`) with Matryoshka `dimensions` support |
 | **Ollama Local Embeddings** | [OllamaEmbedder](src/raglab/integrations/embeddings.py) | Calls `/api/embed` for local `nomic-embed-text` and `mxbai-embed-large` models |
+| **Local neural models** | [SentenceTransformerEmbedder, CrossEncoderReranker](src/raglab/integrations/sentence_transformers.py) | Runs `BAAI/bge-small-en-v1.5` embeddings and `cross-encoder/ms-marco-MiniLM-L-6-v2` reranking on your machine with `pip install "raglab[sentence-transformers]"`, loaded lazily so the core stays dependency free |
 | **Cohere / TEI / vLLM Rerank** | [CohereCompatibleReranker](src/raglab/integrations/rerankers.py) | Calls `/rerank` cross encoder endpoints (`rerank-v3.5`, `bge-reranker-v2-m3`) over first stage candidate pools |
 | **Docker Infrastructure** | [deploy/compose.yaml](deploy/compose.yaml) | Ready to run local stack with `qdrant/qdrant`, `pgvector/pgvector:pg16`, and `ollama/ollama` |
+
+Every adapter except the remote APIs is tested in CI against the real backend: Qdrant and PostgreSQL with pgvector run as service containers, and Chroma runs through its persistent client.
 
 Read [docs/ecosystem_and_tools.md](docs/ecosystem_and_tools.md) for HNSW memory sizing formulas, quantization tradeoffs (`int8` vs binary), and guidance on choosing between Qdrant, `pgvector`, Chroma, Milvus, Weaviate, and FAISS.
 
@@ -116,6 +119,32 @@ Sweeping flat sentence `max_chars` from `140` to `1400` characters highlights wh
 ![HNSW approximate search scaling benchmark](docs/assets/hnsw_scaling_benchmark.svg)
 
 Growing the vector corpus `10x` from `200` to `2000` vectors (`24D` clustered unit embeddings, `k = 5`, `m = 16`, `ef_construction = 48`, `ef_search = 40`) increases exact linear scan latency from `0.53 ms` to `11.68 ms`, while pure Python `HNSWVectorStore` stays between `0.30 ms` and `1.74 ms`, delivering a `6.72x` speedup at `2000` vectors with `0.99` `Recall@5`.
+
+### Public BEIR benchmark
+
+The charts above use the project's own corpus. To compare with other libraries, [scripts/benchmark_beir.py](scripts/benchmark_beir.py) runs the retrievers on public [BEIR](https://github.com/beir-cellar/beir) datasets and reports nDCG@10 and Recall@100 over the full test split. Raw results live in [docs/benchmarks/](docs/benchmarks/).
+
+SciFact, 5,183 documents and 300 queries:
+
+| System | nDCG@10 | Recall@100 |
+| --- | --- | --- |
+| BM25 | 0.670 | 0.903 |
+| Hashing dense (built in, lexical) | 0.431 | 0.700 |
+| Hybrid BM25 + hashing, equal weights | 0.546 | 0.890 |
+| `bge-small-en-v1.5` dense | 0.713 | 0.942 |
+| Hybrid BM25 + `bge-small-en-v1.5` | 0.711 | **0.968** |
+| Hybrid + MiniLM cross encoder on the top 30 | 0.699 | 0.968 |
+
+BM25 and `bge-small-en-v1.5` match their published SciFact scores (0.665 and about 0.713), which checks the harness. Three findings shape the defaults you should pick:
+
+* The built in hashing embedder is a teaching and offline fallback, not a production retriever. Next to BM25 at equal weight it lowers nDCG@10 from 0.670 to 0.546. Use `HybridRetriever(weights=...)` to down weight it, or replace it with a neural embedder.
+* A neural embedder is where hybrid search pays off: BM25 plus `bge-small-en-v1.5` finds 96.8% of relevant documents in the top 100, the best recall of any system here.
+* The MS MARCO cross encoder slightly lowers nDCG@10 on scientific claims. Rerankers trained on web search do not always transfer, so measure on your own data before adding one.
+
+```bash
+pip install -e ".[sentence-transformers]"
+python scripts/benchmark_beir.py --dataset scifact --neural --json docs/benchmarks/beir_scifact.json
+```
 
 ## 4. Example system: Atlas Pay Incident Copilot
 
@@ -235,8 +264,7 @@ Keep the index current without rebuilding it from scratch. Ingesting a document 
 ```python
 from raglab import Document
 
-pipeline.ingest([Document(id="runbooks/pg.md", text="# Postgres
-Use transaction pooling.")])
+pipeline.ingest([Document(id="runbooks/pg.md", text="# Postgres\nUse transaction pooling.")])
 pipeline.remove(["runbooks/legacy.md"])
 ```
 
@@ -273,6 +301,24 @@ store = HNSWVectorStore.load("index/hnsw.json")
 
 `k` and `filters` are optional. `k` must be an integer from 1 to 50, and filter keys and values must be strings.
 
+Add `"stream": true` to `/v1/ask` to receive the answer as server sent events. Each `delta` event carries a piece of text as the generator produces it, and a final `answer` event carries the same payload as the non streaming response, with grounding checked on the full text. If the model fails midway, the stream ends with an `error` event. Errors found before any text, such as an empty question, still answer `400`.
+
+```bash
+curl -N http://127.0.0.1:8000/v1/ask \
+  -H "Content-Type: application/json" \
+  -d '{"question": "What burn rate pages Sev1?", "stream": true}'
+```
+
+```text
+event: delta
+data: {"text": "Page immediately (Sev1): "}
+
+event: answer
+data: {"question": "What burn rate pages Sev1?", "answer": "...", "grounding": {...}, "sources": [...]}
+```
+
+In Python, `RAGPipeline.ask_stream` yields the text pieces and then the final `Answer`.
+
 The two write routes are off by default and answer `404` until you turn them on. Set a secret of at least 16 characters in `RAGLAB_WRITE_TOKEN` and start the server with `--allow-writes`. Every write request must then send that secret as a bearer token. One request accepts up to 100 documents, and a document id that already exists replaces the old version.
 
 `--index-file` makes those changes survive a restart. On the first start the server builds the index from `--data` and saves it to that file. On later starts it loads the file and ignores `--data`, and every successful write saves the file again. If saving fails, the change is still live in memory and the route answers `500` so the caller knows the file is behind.
@@ -281,8 +327,10 @@ The two write routes are off by default and answer `404` until you turn them on.
 export RAGLAB_WRITE_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 raglab serve --data projects/incident_copilot/corpus --allow-writes --index-file index.json
 
-curl -s http://127.0.0.1:8000/v1/ingest   -H "Authorization: Bearer $RAGLAB_WRITE_TOKEN"   -H "Content-Type: application/json"   -d '{"documents": [{"id": "runbooks/redis.md", "text": "# Redis
-Flush only the affected keyspace."}]}'
+curl -s http://127.0.0.1:8000/v1/ingest \
+  -H "Authorization: Bearer $RAGLAB_WRITE_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"documents": [{"id": "runbooks/redis.md", "text": "# Redis\nFlush only the affected keyspace."}]}'
 ```
 
 ```bash
@@ -315,7 +363,7 @@ curl -s http://127.0.0.1:8000/v1/ask \
 ## 8. Known limits
 
 * The core indexes live in memory inside one process. They work well up to tens of thousands of chunks. Beyond that, use the Qdrant, `pgvector` or Chroma adapters.
-* The built in embedders (`HashingEmbedder`, `TfidfEmbedder`) are lexical and do not understand synonyms. Plug in `OpenAIEmbedder` or `OllamaEmbedder` when paraphrases matter.
+* The built in embedders (`HashingEmbedder`, `TfidfEmbedder`) are lexical and do not understand synonyms. On BEIR they score well below BM25 (see the benchmark above), so use `SentenceTransformerEmbedder`, `OpenAIEmbedder` or `OllamaEmbedder` for dense retrieval in real use.
 * `ExtractiveGenerator` quotes sentences from the sources instead of writing new text. Use `OpenAICompatibleGenerator` for fluent answers and keep `verify_answer` on to catch unsupported claims.
 * Grounding checks measure word overlap, not semantic entailment. They catch invented facts that share no words with the sources, but not every subtle misreading.
 * The HTTP server handles one pipeline call at a time behind a lock. Only the optional write routes are authenticated. It fits local use, demos and internal tools.
@@ -351,11 +399,13 @@ raglab/
 │   ├── evaluation.py            Hit@k, MRR, NDCG@k, Precision@k, and EndToEndReport
 │   ├── pipeline.py              Instrumented RAGPipeline with PipelineTrace
 │   ├── cli.py                   Command line interface (ask, search, evaluate, serve)
-│   └── integrations/            Qdrant, pgvector, Chroma, OpenAI/Ollama embedders, Cohere rerank
+│   └── integrations/            Qdrant, pgvector, Chroma, OpenAI/Ollama/sentence-transformers embedders, rerankers
 ├── projects/incident_copilot/   SRE triage copilot, 12 doc corpus, 24 case benchmark
 ├── examples/                    Eight progressive runnable scripts (01_quickstart to 08_hnsw_graph_corrective)
+├── scripts/                     Chart generator, BEIR benchmark, commit message checker
 ├── deploy/compose.yaml          Local Docker stack (Qdrant + PostgreSQL pgvector + Ollama)
 ├── docs/
+│   ├── benchmarks/              Raw BEIR results written by scripts/benchmark_beir.py
 │   ├── assets/                  Geometric SVG brand mark plus seven deterministic architecture & benchmark charts
 │   ├── how_rag_works.md         Core mathematical derivations (TFIDF, BM25, RRF, MMR)
 │   ├── advanced_rag_patterns.md Study of Small to Big, Decomposition, HyDE, Lost in the Middle, CRAG, and GraphRAG
@@ -367,7 +417,7 @@ raglab/
 ├── SECURITY.md                  Vulnerability reporting policy and RAG threat model
 ├── CODE_OF_CONDUCT.md           Community participation standards
 ├── CONTRIBUTING.md              Development setup, testing gate, and commit rules
-└── tests/                       300 unit, security, server, Qdrant, CLI, copilot, style and SVG tests
+└── tests/                       450+ unit, security, server, streaming, CLI, docs and style tests, plus live backend tests
 ```
 
 ## 10. Verification and engineering standards

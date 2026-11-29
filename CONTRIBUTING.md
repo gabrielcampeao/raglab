@@ -23,7 +23,29 @@ pytest --cov
 python scripts/generate_charts.py
 ```
 
-Continuous integration runs the same checks on every push and pull request: `ruff`, `mypy --strict`, a focused security suite, and the full `pytest` suite on Python 3.10, 3.11, 3.12, and 3.13.
+Continuous integration runs the same checks on every push and pull request: `ruff`, `mypy --strict`, a focused security suite, the full `pytest` suite on Python 3.10, 3.11, 3.12, and 3.13, and an integration job that runs the vector store adapters against live Qdrant, PostgreSQL with pgvector, and Chroma.
+
+### Live backend tests
+
+The tests in `tests/integration` skip unless their backend is configured. Start the stack in `deploy/compose.yaml`, then run:
+
+```bash
+pip install -e ".[dev,postgres,chroma]"
+RAGLAB_QDRANT_URL=http://localhost:6333 \
+RAGLAB_PG_DSN=postgresql://raglab:raglab_local_password@localhost:5432/raglab \
+RAGLAB_CHROMA=1 \
+pytest tests/integration -rs
+```
+
+Set `RAGLAB_REQUIRE_LIVE=1` to turn a missing backend into a failure instead of a skip, as CI does. Real model tests for the sentence-transformers adapter run with `RAGLAB_MODEL_TESTS=1`.
+
+### Retrieval benchmarks
+
+`scripts/benchmark_beir.py` measures the retrievers on public BEIR datasets. Rerun it when a change touches ranking and update `docs/benchmarks/` with the new numbers:
+
+```bash
+python scripts/benchmark_beir.py --dataset scifact --neural --json docs/benchmarks/beir_scifact.json
+```
 
 ## Engineering conventions
 

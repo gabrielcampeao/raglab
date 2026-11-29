@@ -6,6 +6,15 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+* `SentenceTransformerEmbedder` and `CrossEncoderReranker` run local neural embeddings and cross encoder reranking through the new `sentence-transformers` extra. They load lazily, so the core keeps zero runtime dependencies, and BGE models get their query prefix automatically.
+* `scripts/benchmark_beir.py` measures the retrievers on public BEIR datasets with nDCG@10 and Recall@100. Results for SciFact and NFCorpus live in `docs/benchmarks/`.
+* `RAGPipeline.ask_stream` and `Generator.stream` produce answers piece by piece, with server sent events support in `OpenAICompatibleGenerator`. `POST /v1/ask` streams when the body sets `"stream": true`.
+* A CI job runs the Qdrant, pgvector and Chroma adapters against live backends.
+* `HybridRetriever(weights=...)` scales each retriever's share of the fused score, so a weak retriever can stay in the mix without dragging a strong one down.
+* `raglab ask --stream` prints the answer as it is generated.
+* Every exported class and function has a docstring, and a test keeps it that way.
+* A test compiles every Python snippet in the README and the docs.
+
 * `RAGPipeline.remove(document_ids)` drops every chunk of the given documents, reindexes and clears the semantic cache. It returns the number of chunks removed.
 * `HNSWVectorStore.save(path)` and `HNSWVectorStore.load(path)` persist the graph as validated JSON. Saving is atomic, and a loaded store returns the same results as the original and keeps accepting new vectors.
 * `RAGPipeline.save_index(path)` and `RAGPipeline.load_index(path)` store the chunked corpus as validated JSON, so a restart skips reading and chunking the sources again. A bad file raises the new `IndexFileError`, a `ValueError`, and leaves the pipeline untouched.
@@ -18,6 +27,8 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+* The streaming route held the pipeline lock while writing to the client, so one client that stopped reading blocked every other request. Generation now runs in a worker that stops when the request ends, and the handler writes outside the lock with a 120 second deadline.
+* README snippets for document removal and the ingest route were broken: a Python string and a JSON body were split across lines, and shell line continuations were lost.
 * `HNSWVectorStore.load` raises `ValueError` for a malformed `rng_state` object instead of a bare `KeyError`. Found by fuzzing the loader with random corruptions.
 * `RAGPipeline.remove` raises `TypeError` when given a single string. Passing `"doc.md"` used to be read as a set of characters and silently removed nothing.
 * `RAGPipeline.ingest` replaces the chunks of a document that is ingested again under the same id. It used to append a second copy, so the outdated text stayed searchable next to the new one and chunk ids were duplicated.
