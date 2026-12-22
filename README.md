@@ -1,17 +1,16 @@
 <div align="center">
   <img src="docs/assets/raglab_logo.svg" alt="raglab mark" width="124" height="124" />
   <h1>Raglab</h1>
-  <p><strong>Modular two stage Retrieval Augmented Generation, hybrid search, and grounding verification for Python.</strong></p>
+  <p><strong>Answers questions from your own documents, cites the source of each sentence and checks the answer against it.<br/>Plain Python, nothing else to install.</strong></p>
   <p>
     <a href="https://github.com/gabrielcampeao/raglab/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/release-v1.0.0-0969da?style=flat" alt="Release v1.0.0" /></a>
     <a href="https://github.com/gabrielcampeao/raglab/actions/workflows/ci.yml"><img src="https://github.com/gabrielcampeao/raglab/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
     <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%20to%203.13-0969da?style=flat" alt="Python 3.10 to 3.13" /></a>
     <a href="pyproject.toml"><img src="https://img.shields.io/badge/runtime%20dependencies-0-2da44e?style=flat" alt="Zero runtime dependencies" /></a>
-    <a href="pyproject.toml"><img src="https://img.shields.io/badge/mypy-strict-0969da?style=flat" alt="mypy strict" /></a>
-    <a href="docs/ecosystem_and_tools.md"><img src="https://img.shields.io/badge/vectors-HNSW%20%C2%B7%20Qdrant%20%C2%B7%20pgvector%20%C2%B7%20Chroma-1f2328?style=flat" alt="Vector stores" /></a>
   </p>
   <p>
-    <a href="#5-quick-start">Quickstart</a> ·
+    <a href="#try-it-in-one-minute">Try it</a> ·
+    <a href="#5-quick-start">More commands</a> ·
     <a href="#7-http-api">HTTP API</a> ·
     <a href="SECURITY.md">Security</a> ·
     <a href="#1-two-stage-rag-architecture">Architecture</a> ·
@@ -23,18 +22,69 @@
 
 <br />
 
-`raglab` is a Retrieval Augmented Generation engine written in plain Python. You can read every stage, measure it and swap it out. The core needs nothing beyond the standard library.
+A program that answers from company documents fails in two ways: it reads the wrong page, or it makes the answer up. `raglab` is a small engine for studying and fixing both. You can follow a question from the document to the cited answer, change any step and measure what the change did.
 
-It covers the whole path from a folder of Markdown files to a cited, verified answer:
+## Try it in one minute
+
+No API key, no model to download and no database:
+
+```bash
+git clone https://github.com/gabrielcampeao/raglab.git
+cd raglab
+python -m venv .venv && source .venv/bin/activate    # Windows: .venv\Scripts\activate
+pip install -e .
+
+raglab ask "Workers emit SQLSTATE 53300 on Postgres connections. What is the immediate mitigation?" \
+  --data projects/incident_copilot/corpus --markdown --rerank --mmr 0.65
+```
+
+```text
+Answer:
+Checkout and ledger workers emit `SQLSTATE 53300` (`too many connections for role atlas_app`)
+and p99 write latency climbs past 1200 milliseconds. [1] Switch PgBouncer `pool_mode` to
+`transaction` on the affected pool and cap `default_pool_size` at 60 per primary core group so
+background workers cannot starve checkout writes. [2]
+
+Sources:
+  [1] runbooks/postgres_pool_saturation.md (... > Symptoms and paging alerts) (score 0.7250)
+  [2] runbooks/postgres_pool_saturation.md (... > Immediate mitigation) (score 0.5897)
+  [3] runbooks/kubernetes_oomkilled.md (... > Immediate mitigation) (score 0.4339)
+```
+
+Ask it something the documents do not cover, such as `"Who won the 2022 World Cup?"`, and it says it could not find an answer. Point `--data` at a folder of your own `.md` or `.txt` files to try it on them.
+
+## What it does well, and what it does not
+
+| Question | Measured result | Where |
+| --- | --- | --- |
+| Does it find the right document? | nDCG@10 of 0.670 with BM25 and 0.713 with a small neural model, in line with the published scores | [SciFact](#public-beir-benchmark), 300 public questions |
+| Does it catch a made up answer? | 134 of 160 caught. It also rejects 282 of 715 good answers | [RAGTruth](#finding-invented-answers-on-ragtruth), answers marked by people |
+| Is the answer right without a language model? | 8 of 20 | [example system](#pipeline-stage-ablation) |
+| Does it refuse when the documents do not say? | 4 of 4 questions about something unrelated, but only 1 of 12 about a missing detail of something they do cover | [example system](#pipeline-stage-ablation) |
+
+The third row is low because the built in generator only copies sentences from the documents. Connect a language model with `OpenAICompatibleGenerator` to get written answers. That setup is supported and has not been measured here.
+
+**Good for** learning how these systems work, comparing search settings on your own documents, and small internal tools. **Not for** a large public service: a framework with a bigger community, such as LlamaIndex or Haystack, is the safer choice there.
+
+## What is inside
 
 * **Retrieval:** BM25, dense vectors, hybrid fusion (RRF), a pure Python HNSW index, multi hop entity graph search, HyDE, query decomposition and small to big parent and child chunks.
 * **Answer quality:** lexical reranking, Maximal Marginal Relevance, token budgeted prompts, citation checks, abstention on out of scope questions and a Corrective RAG loop that rewrites the query or relaxes filters when the first answer does not hold up.
 * **Safety:** prompt injection and Unicode smuggling filters, a semantic cache isolated per filter scope, and an HTTP server with connection, body, header and time limits.
 * **Production adapters (optional):** Qdrant, PostgreSQL with `pgvector`, Chroma, OpenAI compatible and Ollama embeddings, and Cohere compatible rerankers.
 
-The code is typed with `mypy --strict`, every query records stage latencies, and every number in this README comes from a benchmark script you can rerun.
+The code is typed with `mypy --strict`, every query records how long each stage took, and every number in this README comes from a benchmark script you can rerun.
 
-[projects/incident_copilot](projects/incident_copilot/README.md) shows the library on a realistic workload: an on call assistant for a fictional payment platform (`Atlas Pay`) that answers from runbooks, postmortems and architecture records, and refuses questions its documents cannot answer.
+[projects/incident_copilot](projects/incident_copilot/README.md) is the example system: an on call assistant for a fictional payment platform (`Atlas Pay`) that answers from runbooks, postmortems and architecture records.
+
+### Sister projects
+
+| Project | What it answers |
+| --- | --- |
+| **raglab** (this one) | Is the answer in my documents, and is it supported? |
+| [guardrails](https://github.com/gabrielcampeao/guardrails) | How do I stop an attack while the agent runs? |
+| [feint](https://github.com/gabrielcampeao/feint) | How often does an attack on my agent work? |
+| [llm-finetuning-lora](https://github.com/gabrielcampeao/llm-finetuning-lora) | Can a small model learn my task on one cheap GPU? |
 
 ## 1. Two stage RAG architecture
 
@@ -193,15 +243,7 @@ Atlas Pay Incident Copilot initialized (43 structural chunks)
 
 ## 5. Quick start
 
-Requires Python 3.10 or newer.
-
-```bash
-git clone https://github.com/gabrielcampeao/raglab.git
-cd raglab
-python -m venv .venv
-```
-
-Activate the virtual environment (`source .venv/bin/activate` on Linux and macOS, or `.venv\Scripts\activate` on Windows) and install with development and Qdrant extras:
+Requires Python 3.10 or newer. The install in [Try it in one minute](#try-it-in-one-minute) covers everything here except Qdrant and the neural models. For Qdrant and the development tools:
 
 ```bash
 pip install -e ".[dev,qdrant]"
