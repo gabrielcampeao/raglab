@@ -37,6 +37,7 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+* Install hints name the missing library instead of `raglab`. The package called `raglab` on PyPI is an unrelated project, so the old hint installed someone else's code.
 * `verify_answer` rejects a claim with a number that is not in the cited sources, stops counting list markers such as `1.`, headings and introduction lines as claims, and recognizes refusals such as "Unable to answer based on given passages". On the RAGTruth test split it catches 134 of 160 invented answers, up from 19, and rejects 282 of 715 good ones, up from 37.
 * `ContextSanitizer` also checks the section title and the source of a chunk, because both appear in the prompt. A Markdown heading with an injected instruction used to reach the model without a finding.
 * `RAGPipeline.ingest` keeps the last document when an id appears twice in the same call. It used to index both under the same chunk ids, and an index saved that way could not be loaded.

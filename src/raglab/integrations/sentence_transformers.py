@@ -22,7 +22,7 @@ def _load_module() -> Any:
     except ImportError as error:
         raise RuntimeError(
             "sentence-transformers is not installed. Install it with: "
-            "pip install 'raglab[sentence-transformers]'"
+            "pip install sentence-transformers"
         ) from error
     return sentence_transformers
 

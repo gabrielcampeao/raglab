@@ -70,8 +70,8 @@ For mathematical derivations and research studies, read [docs/how_rag_works.md](
 | **Chroma** | [ChromaVectorStore](src/raglab/integrations/chroma.py) | Supports `EphemeralClient`, `PersistentClient`, and `HttpClient` with cosine HNSW space and compound `$and` / `$eq` filters |
 | **OpenAI / vLLM / LiteLLM Embeddings** | [OpenAIEmbedder](src/raglab/integrations/embeddings.py) | Calls `/v1/embeddings` (`text-embedding-3-small`, `text-embedding-3-large`, `BAAI/bge-m3`) with Matryoshka `dimensions` support |
 | **Ollama Local Embeddings** | [OllamaEmbedder](src/raglab/integrations/embeddings.py) | Calls `/api/embed` for local `nomic-embed-text` and `mxbai-embed-large` models |
-| **Local neural models** | [SentenceTransformerEmbedder, CrossEncoderReranker](src/raglab/integrations/sentence_transformers.py) | Runs `BAAI/bge-small-en-v1.5` embeddings and `cross-encoder/ms-marco-MiniLM-L-6-v2` reranking on your machine with `pip install "raglab[sentence-transformers]"`, loaded lazily so the core stays dependency free |
-| **LettuceDetect** | [LettuceGroundingDetector](src/raglab/integrations/lettucedetect.py) | Checks answers against their sources with a 17M parameter token classifier on CPU, with `pip install "raglab[lettucedetect]"` |
+| **Local neural models** | [SentenceTransformerEmbedder, CrossEncoderReranker](src/raglab/integrations/sentence_transformers.py) | Runs `BAAI/bge-small-en-v1.5` embeddings and `cross-encoder/ms-marco-MiniLM-L-6-v2` reranking on your machine with `pip install -e ".[sentence-transformers]"`, loaded lazily so the core stays dependency free |
+| **LettuceDetect** | [LettuceGroundingDetector](src/raglab/integrations/lettucedetect.py) | Checks answers against their sources with a 17M parameter token classifier on CPU, with `pip install -e ".[lettucedetect]"` |
 | **Cohere / TEI / vLLM Rerank** | [CohereCompatibleReranker](src/raglab/integrations/rerankers.py) | Calls `/rerank` cross encoder endpoints (`rerank-v3.5`, `bge-reranker-v2-m3`) over first stage candidate pools |
 | **Docker Infrastructure** | [deploy/compose.yaml](deploy/compose.yaml) | Ready to run local stack with `qdrant/qdrant`, `pgvector/pgvector:pg16`, and `ollama/ollama` |
 
@@ -311,7 +311,7 @@ restored = RAGPipeline(markdown_aware=True)
 restored.load_index("index/pipeline.json")
 ```
 
-Every answer is checked against the sources it cites. By default a sentence passes when enough of its words and all of its numbers appear there, and `unsupported_claims` lists the ones that fail. Pass a detector to check meaning with a small local model instead (`pip install "raglab[lettucedetect]"`, Python 3.11 or newer):
+Every answer is checked against the sources it cites. By default a sentence passes when enough of its words and all of its numbers appear there, and `unsupported_claims` lists the ones that fail. Pass a detector to check meaning with a small local model instead (`pip install -e ".[lettucedetect]"`, Python 3.11 or newer):
 
 ```python
 from raglab import RAGPipeline
