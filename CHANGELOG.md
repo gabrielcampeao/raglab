@@ -6,6 +6,7 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+* MIT license. The repository was public without one, so nobody had permission to use the code.
 * `LettuceGroundingDetector` checks answers with a 17M parameter model on CPU, through the new `lettucedetect` extra. Pass it as `RAGPipeline(detector=...)` or `verify_answer(..., detector=...)`, or write your own `GroundingDetector`.
 * `GroundingReport.unsupported_claims` lists the sentences that failed the check.
 * `scripts/benchmark_ragtruth.py` measures `verify_answer` on RAGTruth, a public set of model answers with every invented part marked by people. Results live in `docs/benchmarks/ragtruth_qa.json`.
