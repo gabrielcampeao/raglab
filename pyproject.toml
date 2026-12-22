@@ -8,6 +8,7 @@ version = "1.0.0"
 description = "Two stage Retrieval Augmented Generation engine, ecosystem connectors, and SRE benchmark suite in Python"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 authors = [{ name = "Gabriel Campeao" }]
 keywords = ["rag", "llm", "qdrant", "pgvector", "retrieval", "reranking", "bm25", "mmr"]
 classifiers = [

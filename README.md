@@ -532,3 +532,7 @@ python scripts/generate_charts.py
 * Static typing with `mypy --strict` and a PEP 561 `py.typed` marker. Every exported class and function has a Google style docstring, private helpers have none, and no module carries comments. A test enforces all three.
 * Automated CI gates for `lint`, `typecheck`, `security`, and full `pytest` matrix across Python 3.10, 3.11, 3.12, and 3.13.
 * Conventional Commits checked by `.githooks/commit-msg`. See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+Released under the [MIT License](LICENSE).
