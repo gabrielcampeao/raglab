@@ -37,6 +37,7 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+* `raglab ask` no longer lists its matches under "Sources" when it refuses to answer. They now appear as the closest documents, with a note that none of them answers the question.
 * Install hints name the missing library instead of `raglab`. The package called `raglab` on PyPI is an unrelated project, so the old hint installed someone else's code.
 * `verify_answer` rejects a claim with a number that is not in the cited sources, stops counting list markers such as `1.`, headings and introduction lines as claims, and recognizes refusals such as "Unable to answer based on given passages". On the RAGTruth test split it catches 134 of 160 invented answers, up from 19, and rejects 282 of 715 good ones, up from 37.
 * `ContextSanitizer` also checks the section title and the source of a chunk, because both appear in the prompt. A Markdown heading with an injected instruction used to reach the model without a finding.
