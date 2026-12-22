@@ -18,7 +18,7 @@ def _load_qdrant_modules() -> tuple[Any, Any]:
         from qdrant_client import models as qmodels
     except ImportError as error:
         raise RuntimeError(
-            "Qdrant client is not installed. Install it with: pip install 'raglab[qdrant]'"
+            "Qdrant client is not installed. Install it with: pip install qdrant-client"
         ) from error
     return QdrantClient, qmodels
 

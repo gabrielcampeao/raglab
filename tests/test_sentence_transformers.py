@@ -106,7 +106,7 @@ def test_missing_library_gives_install_hint(monkeypatch: pytest.MonkeyPatch) -> 
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
-    with pytest.raises(RuntimeError, match=r"raglab\[sentence-transformers\]"):
+    with pytest.raises(RuntimeError, match="pip install sentence-transformers"):
         SentenceTransformerEmbedder()
 
 

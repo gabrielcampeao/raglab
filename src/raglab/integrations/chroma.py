@@ -17,7 +17,7 @@ def _create_chroma_client(path: str | None, host: str | None, port: int) -> Any:
         chromadb = importlib.import_module("chromadb")
     except ImportError as error:
         raise RuntimeError(
-            "Chroma client is not installed. Install it with: pip install 'raglab[chroma]'"
+            "Chroma client is not installed. Install it with: pip install chromadb"
         ) from error
     if host is not None:
         return chromadb.HttpClient(host=host, port=port)

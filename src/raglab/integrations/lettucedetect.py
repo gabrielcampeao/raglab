@@ -16,7 +16,7 @@ def _load_detector_class() -> Any:
     except ImportError as error:
         raise RuntimeError(
             "lettucedetect is not installed. It needs Python 3.11 or newer. "
-            "Install it with: pip install 'raglab[lettucedetect]'"
+            "Install it with: pip install lettucedetect"
         ) from error
     return HallucinationDetector
 
