@@ -166,6 +166,18 @@ def test_ingest_replaces_chunks_of_a_document_ingested_again() -> None:
     assert "Refunds take ten business days." in texts
 
 
+def test_ingest_keeps_the_last_document_of_a_repeated_id(tmp_path: Path) -> None:
+    pipeline = RAGPipeline()
+    added = pipeline.ingest(
+        [Document(id="a", text="Old limit is 50."), Document(id="a", text="New limit is 60.")]
+    )
+    pipeline.save_index(tmp_path / "index.json")
+
+    assert added == 1
+    assert [chunk.text for chunk in pipeline.chunks] == ["New limit is 60."]
+    assert RAGPipeline().load_index(tmp_path / "index.json") == 1
+
+
 def test_remove_drops_document_chunks_and_clears_cache() -> None:
     from raglab.cache import SemanticCache
 
