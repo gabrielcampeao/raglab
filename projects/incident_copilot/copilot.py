@@ -225,6 +225,7 @@ def run_ablation_suite() -> dict[str, Any]:
             "ndcg_at_3": round(e2e.retrieval.ndcg, 4),
             "recall_at_3": round(e2e.retrieval.recall, 4),
             "precision_at_3": round(e2e.retrieval.precision, 4),
+            "answer_accuracy": round(e2e.answer_accuracy or 0.0, 4),
             "grounded_ratio": round(e2e.grounded_ratio, 4),
             "verified_rate": round(e2e.verified_rate, 4),
             "abstention_accuracy": round(e2e.abstention_accuracy, 4),

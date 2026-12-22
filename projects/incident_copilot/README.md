@@ -26,7 +26,13 @@ Toy RAG examples usually stop at half a dozen short FAQ paragraphs where any ret
 * **Ingestion:** `markdown_aware=True` (`max_chars=340`, `overlap=1`), tracking ATX heading breadcrumbs in `metadata["section"]`, loading `corpus/metadata.json` facets (`kind`, `service`), and keeping fenced SQL blocks intact.
 * **First stage retrieval:** `HybridRetriever` fusing `HashingEmbedder` dense cosine similarity and `BM25Retriever` via Reciprocal Rank Fusion over a candidate pool of 16 chunks, with metadata prefiltering (`kind`, `service`).
 * **Second stage reranking and diversity:** `CrossTermReranker` scoring query term coverage, ordered bigram proximity, and section heading overlap, followed by `diversify_mmr(lambda_weight=0.65)` to drop redundant sibling chunks.
-* **Budgeting and verification:** `pack_context(max_tokens=260)` bounds prompt size, `ExtractiveGenerator(min_shared_terms=2, min_overlap_ratio=0.34)` refuses weak coincidences, and `verify_answer` checks citation bounds and lexical support on every claim sentence.
+* **Budgeting and verification:** `pack_context(max_tokens=260)` bounds prompt size, `ExtractiveGenerator(min_shared_terms=2, min_overlap_ratio=0.34)` refuses weak coincidences, and `verify_answer` checks citation bounds, words and numbers on every claim sentence.
+
+## What the benchmark measures
+
+[benchmark.json](benchmark.json) has 36 cases. The 20 answerable ones list the `expected_facts` a right answer must contain, taken from the documents. Of the other 16, 4 ask about systems the corpus never mentions and 12 are near misses that ask for a missing detail of a covered system.
+
+The retrieval side is close to perfect on this small corpus. The answers are not: the full pipeline gives a right answer to 8 of 20 questions and refuses 5 of 16. The generator that copies sentences is the weak part, so that is where the next improvement belongs.
 
 ## Running the autonomous playbook and benchmark
 

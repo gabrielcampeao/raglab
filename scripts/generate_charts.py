@@ -432,7 +432,7 @@ def render_ablation_svg(ablation: dict[str, Any]) -> str:
         ("hit_rate_at_1", "Hit@1", "#38bdf8"),
         ("ndcg_at_3", "NDCG@3", "#34d399"),
         ("recall_at_3", "Recall@3", "#a78bfa"),
-        ("verified_rate", "Verified E2E", "#f59e0b"),
+        ("answer_accuracy", "Right answer", "#f59e0b"),
     ]
 
     out = _svg_header(width, height, "Pipeline ablation benchmark on Incident Copilot")
@@ -440,14 +440,14 @@ def render_ablation_svg(ablation: dict[str, Any]) -> str:
         _text(
             36,
             42,
-            "Pipeline ablation on Atlas Pay Incident Copilot (24 benchmark cases)",
+            "Pipeline ablation on Atlas Pay Incident Copilot (36 benchmark cases)",
             size=20,
             weight="700",
         )
     )
     subtitle = (
-        "Retrieval ranking quality on 20 answerable incidents plus "
-        "end to end verified rate across all 24 cases"
+        "20 answerable questions scored on retrieval and on the facts in the answer, "
+        "plus 16 with no answer in the corpus"
     )
     out.append(_text(36, 64, subtitle, fill="#94a3b8", size=13))
 
@@ -504,7 +504,7 @@ def render_ablation_svg(ablation: dict[str, Any]) -> str:
             _text(
                 center_x,
                 chart_bottom + 45,
-                f"trap abstain: {abstain:.0%}",
+                f"correct refusals: {abstain:.0%}",
                 fill="#94a3b8",
                 size=11,
                 anchor="middle",
@@ -636,28 +636,26 @@ def render_latency_quality_svg(ablation: dict[str, Any]) -> str:
         ("senior_full", "Senior Full", "#34d399"),
     ]
 
-    out = _svg_header(width, height, "Latency versus verified answer rate")
+    out = _svg_header(width, height, "Latency versus right answers")
     out.append(
         _text(
             36, 42, "Quality versus latency across pipeline configurations", size=20, weight="700"
         )
     )
     subtitle = (
-        "End to end verified rate (grounded answers + trap abstentions) "
-        "versus mean per query latency in pure Python"
+        "Share of the 20 answerable questions answered with every expected fact "
+        "versus mean query latency in pure Python"
     )
     out.append(_text(36, 64, subtitle, fill="#94a3b8", size=13))
 
     left, top, bottom, right = 88, 108, 376, 900
     plot_w, plot_h = right - left, bottom - top
     max_ms = max(max(float(configs[k]["mean_latency_ms"]) for k, _, _ in items) * 1.35, 4.0)
-    min_ver = min(float(configs[k]["verified_rate"]) for k, _, _ in items)
-    y_floor = min(0.60, max(0.0, int(min_ver * 10) / 10))
-    y_span = 1.05 - y_floor
+    y_span = 1.05
 
     for step in range(5):
-        y_val = y_floor + step * ((1.0 - y_floor) / 4)
-        y = bottom - ((y_val - y_floor) / y_span) * plot_h
+        y_val = step / 4
+        y = bottom - (y_val / y_span) * plot_h
         out.append(
             f'<line x1="{left}" y1="{y:.1f}" x2="{right}" y2="{y:.1f}" '
             'stroke="#1e293b" stroke-width="1.2"/>'
@@ -686,26 +684,26 @@ def render_latency_quality_svg(ablation: dict[str, Any]) -> str:
     )
 
     offsets = {
-        "bm25": (14, 22),
-        "dense": (14, -12),
-        "tfidf": (14, -12),
-        "hybrid_rrf": (14, 18),
+        "bm25": (14, -14),
+        "dense": (14, 22),
+        "tfidf": (-14, 5),
+        "hybrid_rrf": (14, 22),
         "senior_full": (-14, -14),
     }
 
     for key, label, color in items:
         ms = float(configs[key]["mean_latency_ms"])
-        ver = float(configs[key]["verified_rate"])
+        right_share = float(configs[key]["answer_accuracy"])
         ndcg = float(configs[key]["ndcg_at_3"])
         cx = left + (ms / max_ms) * plot_w
-        cy = bottom - ((ver - y_floor) / y_span) * plot_h
+        cy = bottom - (right_share / y_span) * plot_h
         dx, dy = offsets[key]
         anchor = "start" if dx > 0 else "end"
         out.append(
             f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="8" fill="{color}" '
             'stroke="#0f172a" stroke-width="2"/>'
         )
-        caption = f"{label} ({ver:.0%} verified, NDCG {ndcg:.2f})"
+        caption = f"{label} ({right_share:.0%} right, NDCG {ndcg:.2f})"
         out.append(_text(cx + dx, cy + dy, caption, size=12.5, weight="700", anchor=anchor))
 
     out.append("</svg>")
@@ -891,7 +889,8 @@ def main() -> None:
     largest = payload["hnsw_scaling"][-1]
     print(
         f"Generated 7 SVG charts and benchmark_results.json "
-        f"(senior_full NDCG@3={senior['ndcg_at_3']:.2f}, verified={senior['verified_rate']:.2f}, "
+        f"(senior_full NDCG@3={senior['ndcg_at_3']:.2f}, "
+        f"right answers={senior['answer_accuracy']:.2f}, "
         f"HNSW@{largest['corpus_size']} speedup={largest['speedup']:.2f}x "
         f"recall@5={largest['recall_at_5']:.2f})"
     )

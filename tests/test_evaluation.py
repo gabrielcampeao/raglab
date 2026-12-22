@@ -11,7 +11,9 @@ from raglab.evaluation import (
     evaluate_retrieval,
     load_cases,
 )
-from raglab.models import Chunk, SearchResult
+from raglab.generation import NO_ANSWER, Generator
+from raglab.models import Chunk, Document, SearchResult
+from raglab.pipeline import RAGPipeline
 
 
 def _result(source: str) -> SearchResult:
@@ -130,8 +132,6 @@ def test_evaluate_by_category_groups_answerable_slices_and_forwards_filters() ->
 
 def test_evaluate_pipeline_scores_grounding_and_abstention() -> None:
     from raglab.generation import ExtractiveGenerator
-    from raglab.models import Document
-    from raglab.pipeline import RAGPipeline
 
     pipeline = RAGPipeline(
         generator=ExtractiveGenerator(min_shared_terms=2, min_overlap_ratio=0.34),
@@ -214,3 +214,74 @@ def test_load_cases_accepts_unanswerable_case_without_sources(tmp_path: Path) ->
     )
 
     assert load_cases(path)[0].answerable is False
+
+
+class _FixedGenerator(Generator):
+    def __init__(self, replies: dict[str, str]) -> None:
+        self.replies = replies
+
+    def generate(self, question: str, prompt: str, results: Sequence[SearchResult]) -> str:
+        return self.replies[question]
+
+
+def test_evaluate_pipeline_compares_answers_with_the_expected_facts() -> None:
+    replies = {
+        "q1": "Set `pool_mode` to\ntransaction and cap it at 60. [1]",
+        "q2": "Set pool_mode to transaction and cap it at 600. [1]",
+        "q3": NO_ANSWER,
+        "q4": "Anything at all. [1]",
+    }
+    pipeline = RAGPipeline(generator=_FixedGenerator(replies))
+    pipeline.ingest([Document(id="pg.md", text="q1 q2 q3 q4 pool_mode transaction 60")])
+    facts = ("pool_mode to Transaction", "60")
+    cases = [EvalCase(name, ("pg.md",), expected_facts=facts) for name in ("q1", "q2", "q3")]
+
+    report = evaluate_pipeline(pipeline, [*cases, EvalCase("q4", ("pg.md",))])
+
+    assert report.answer_accuracy == pytest.approx(1 / 3)
+
+
+@pytest.mark.parametrize("reply", ["Use many. [3]", "Use 3.5.", "Use 3,000.", "Use 0.3."])
+def test_evaluate_pipeline_does_not_find_a_number_inside_another(reply: str) -> None:
+    pipeline = RAGPipeline(generator=_FixedGenerator({"q": reply}))
+    pipeline.ingest([Document(id="a.md", text="q use 3")])
+
+    report = evaluate_pipeline(pipeline, [EvalCase("q", ("a.md",), expected_facts=("3",))])
+
+    assert report.answer_accuracy == 0.0
+
+
+def test_evaluate_pipeline_has_no_answer_accuracy_without_expected_facts() -> None:
+    pipeline = RAGPipeline(generator=_FixedGenerator({"q": "Yes. [1]"}))
+    pipeline.ingest([Document(id="a.md", text="q yes")])
+
+    assert evaluate_pipeline(pipeline, [EvalCase("q", ("a.md",))]).answer_accuracy is None
+
+
+def test_load_cases_reads_expected_facts(tmp_path: Path) -> None:
+    path = tmp_path / "cases.json"
+    case = {"question": "q", "relevant_sources": ["a.md"], "expected_facts": ["60", "transaction"]}
+    path.write_text(json.dumps([case]), encoding="utf-8")
+
+    assert load_cases(path)[0].expected_facts == ("60", "transaction")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"expected_facts": "60"},
+        {"expected_facts": [60]},
+        {"expected_facts": [" "]},
+        {"expected_facts": ["60"], "answerable": False},
+    ],
+)
+def test_load_cases_rejects_invalid_expected_facts(
+    tmp_path: Path, extra: dict[str, object]
+) -> None:
+    path = tmp_path / "cases.json"
+    path.write_text(
+        json.dumps([{"question": "q", "relevant_sources": ["a.md"], **extra}]), encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match="expected_facts"):
+        load_cases(path)
