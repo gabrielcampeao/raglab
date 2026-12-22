@@ -326,6 +326,17 @@ def test_ask_stream_prints_the_same_answer(
     assert streamed.split("Sources:")[1] == plain.split("Sources:")[1]
 
 
+def test_a_refusal_does_not_present_its_matches_as_sources(
+    examples_data: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Listing sources under a refusal reads as if they supported an answer."""
+    assert main(["ask", "Who won the 2022 World Cup?", "--data", str(examples_data)]) == 0
+    refused = capsys.readouterr().out
+    assert "could not find an answer" in refused
+    assert "Sources:" not in refused
+    assert "Closest documents, none of them answers the question:" in refused
+
+
 def test_cli_embedding_cache_skips_embedding_on_the_second_run(
     examples_data: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

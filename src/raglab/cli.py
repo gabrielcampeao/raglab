@@ -365,7 +365,8 @@ def _run_ask(args: argparse.Namespace) -> int:
         print("Answer:")
         print(answer.text)
         print()
-    print("Sources:")
+    refused = answer.grounding.abstained
+    print("Closest documents, none of them answers the question:" if refused else "Sources:")
     if not answer.sources:
         print("  none")
     for number, result in enumerate(answer.sources, start=1):
