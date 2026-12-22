@@ -160,15 +160,17 @@ class RAGPipeline:
     def ingest(self, documents: Iterable[Document]) -> int:
         """Chunk and index documents.
 
-        A document whose id is already indexed replaces its old chunks.
+        A document whose id is already indexed replaces its old chunks. When an id appears
+        twice in the same call, the last document wins.
 
         Returns:
             Number of chunks created from these documents.
         """
+        latest = {doc.id: doc for doc in documents}.values()
         cleaned_docs = (
-            [self.sanitizer.clean_document(doc) for doc in documents]
+            [self.sanitizer.clean_document(doc) for doc in latest]
             if self.sanitizer is not None
-            else list(documents)
+            else list(latest)
         )
         if isinstance(self.retriever, ParentChildRetriever):
             new_chunks = self.retriever.chunk_parents(cleaned_docs)

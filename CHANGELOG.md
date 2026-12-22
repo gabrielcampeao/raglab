@@ -31,6 +31,8 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+* `ContextSanitizer` also checks the section title and the source of a chunk, because both appear in the prompt. A Markdown heading with an injected instruction used to reach the model without a finding.
+* `RAGPipeline.ingest` keeps the last document when an id appears twice in the same call. It used to index both under the same chunk ids, and an index saved that way could not be loaded.
 * The streaming route held the pipeline lock while writing to the client, so one client that stopped reading blocked every other request. Generation now runs in a worker that stops when the request ends, and the handler writes outside the lock with a 120 second deadline.
 * README snippets for document removal and the ingest route were broken: a Python string and a JSON body were split across lines, and shell line continuations were lost.
 * `HNSWVectorStore.load` raises `ValueError` for a malformed `rng_state` object instead of a bare `KeyError`. Found by fuzzing the loader with random corruptions.

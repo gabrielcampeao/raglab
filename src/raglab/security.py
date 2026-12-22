@@ -65,6 +65,20 @@ def normalize_for_scan(text: str) -> str:
     return strip_invisible_characters(normalized)
 
 
+def _clean_label(label: str) -> str:
+    return " ".join(strip_invisible_characters(label).splitlines())
+
+
+def _clean_labels(chunk: Chunk) -> dict[str, str]:
+    metadata = dict(chunk.metadata)
+    source = _clean_label(chunk.source)
+    if "source" in metadata or source != chunk.document_id:
+        metadata["source"] = source
+    if "section" in metadata:
+        metadata["section"] = _clean_label(metadata["section"])
+    return metadata
+
+
 class ContextSanitizer:
     """Clean documents and retrieved chunks before they reach the prompt.
 
@@ -97,11 +111,12 @@ class ContextSanitizer:
         )
 
     def scan_chunk(self, chunk: Chunk) -> list[SecurityFinding]:
-        """Return a finding for every rule that matches the chunk text."""
-        cleaned = normalize_for_scan(chunk.text)
+        """Return a finding for every rule that matches the text, the section or the source."""
+        visible = (chunk.source, chunk.metadata.get("section", ""), chunk.text)
+        fields = [normalize_for_scan(value) for value in visible]
         findings: list[SecurityFinding] = []
         for rule_name, pattern in self.rules:
-            match = pattern.search(cleaned)
+            match = next((found for field in fields if (found := pattern.search(field))), None)
             if match is not None:
                 findings.append(
                     SecurityFinding(
@@ -111,6 +126,15 @@ class ContextSanitizer:
                     )
                 )
         return findings
+
+    def _redact(self, text: str) -> str:
+        normalized = normalize_for_scan(text)
+        if not any(pattern.search(normalized) for _, pattern in self.rules):
+            return text
+        text = normalized
+        for _, pattern in self.rules:
+            text = pattern.sub("[redacted]", text)
+        return text
 
     def sanitize_results(self, results: Sequence[SearchResult]) -> list[SearchResult]:
         """Strip invisible characters, then drop or keep flagged results per ``drop_suspicious``."""
@@ -123,22 +147,23 @@ class ContextSanitizer:
                 text=cleaned_text,
                 document_id=item.chunk.document_id,
                 position=item.chunk.position,
-                metadata=dict(item.chunk.metadata),
+                metadata=_clean_labels(item.chunk),
             )
             findings = self.scan_chunk(clean_chunk)
             if findings:
                 self._last_findings.extend(findings)
                 if self.drop_suspicious:
                     continue
-                scrubbed = cleaned_text
-                for _, pattern in self.rules:
-                    scrubbed = pattern.sub("[redacted]", scrubbed)
+                labels = dict(clean_chunk.metadata)
+                labels["source"] = self._redact(clean_chunk.source)
+                if "section" in labels:
+                    labels["section"] = self._redact(labels["section"])
                 clean_chunk = Chunk(
                     id=clean_chunk.id,
-                    text=scrubbed,
+                    text=self._redact(cleaned_text),
                     document_id=clean_chunk.document_id,
                     position=clean_chunk.position,
-                    metadata=dict(clean_chunk.metadata),
+                    metadata=labels,
                 )
             sanitized.append(SearchResult(chunk=clean_chunk, score=item.score))
         return sanitized
