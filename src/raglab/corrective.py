@@ -71,12 +71,6 @@ def _resolve_min_top_score(pipeline: RAGPipeline, explicit: float | None) -> flo
     return 0.25
 
 
-def _rank_attempt(answer: Answer) -> tuple[bool, float]:
-    usable = answer.grounding.is_verified and not answer.grounding.abstained
-    top_score = answer.sources[0].score if answer.sources else 0.0
-    return usable, top_score
-
-
 class CorrectiveRAG:
     """Grade retrieval and grounding, then rewrite the query or relax filters when weak.
 
@@ -86,7 +80,9 @@ class CorrectiveRAG:
         pipeline: Pipeline to query.
         expander: Query rewriter. Defaults to :class:`AcronymQueryExpander`.
         min_top_score: Minimum top retrieval score. Defaults to a value suited to the retriever.
-        min_grounded_ratio: Minimum grounded share for an answer to be accepted.
+        min_grounded_ratio: Minimum grounded share for an answer to be accepted. The default
+            accepts only answers with every claim supported. The word check rejects many good
+            paraphrases, so with a language model set a pipeline detector or lower this value.
         allow_filter_relaxation: Retry without filters when a filtered search is weak.
     """
 
@@ -96,7 +92,7 @@ class CorrectiveRAG:
         *,
         expander: QueryExpander | None = None,
         min_top_score: float | None = None,
-        min_grounded_ratio: float = 0.5,
+        min_grounded_ratio: float = 1.0,
         allow_filter_relaxation: bool = True,
     ) -> None:
         if not 0.0 <= min_grounded_ratio <= 1.0:
@@ -107,12 +103,21 @@ class CorrectiveRAG:
         self.min_grounded_ratio = min_grounded_ratio
         self.allow_filter_relaxation = allow_filter_relaxation
 
+    def _is_grounded(self, answer: Answer) -> bool:
+        grounding = answer.grounding
+        return (
+            not grounding.abstained
+            and not grounding.invalid_citations
+            and grounding.total_sentences > 0
+            and grounding.grounded_ratio >= self.min_grounded_ratio
+        )
+
+    def _rank_attempt(self, answer: Answer) -> tuple[bool, float]:
+        top_score = answer.sources[0].score if answer.sources else 0.0
+        return self._is_grounded(answer), top_score
+
     def _passes_gate(self, answer: Answer) -> bool:
-        if not answer.sources:
-            return False
-        if answer.grounding.abstained or not answer.grounding.is_verified:
-            return False
-        if answer.grounding.grounded_ratio < self.min_grounded_ratio:
+        if not answer.sources or not self._is_grounded(answer):
             return False
         return answer.sources[0].score >= self.min_top_score
 
@@ -137,7 +142,12 @@ class CorrectiveRAG:
         if isinstance(self.pipeline.generator, ExtractiveGenerator):
             raw = self.pipeline.ask(probe_query, k=k, filters=filters, use_cache=False)
             clean_prompt = build_prompt(question, raw.sources, self.pipeline.template)
-            return replace(raw, question=question, prompt=clean_prompt)
+            grounding = raw.grounding
+            if self.pipeline.detector is not None:
+                grounding = verify_answer(
+                    raw.text, raw.sources, question=question, detector=self.pipeline.detector
+                )
+            return replace(raw, question=question, prompt=clean_prompt, grounding=grounding)
         return self.pipeline.ask(
             question,
             k=k,
@@ -178,7 +188,7 @@ class CorrectiveRAG:
             return CorrectiveOutcome(answer=initial, decision="accepted", steps=tuple(steps))
 
         best_probe = question
-        best_rank = _rank_attempt(initial)
+        best_rank = self._rank_attempt(initial)
         last_answer = initial
         variants = [
             candidate.strip()
@@ -193,7 +203,7 @@ class CorrectiveRAG:
             if self._passes_gate(rewritten):
                 self._cache_verified(question, rewritten, k, filters)
                 return CorrectiveOutcome(answer=rewritten, decision="rewritten", steps=tuple(steps))
-            if _rank_attempt(rewritten) >= best_rank:
+            if self._rank_attempt(rewritten) >= best_rank:
                 best_probe = rewritten_query
 
         if filters and self.allow_filter_relaxation:

@@ -34,7 +34,7 @@ from raglab.reranking import Reranker, diversify_mmr
 from raglab.retrievers import HybridRetriever, MetadataFilter, Retriever
 from raglab.security import ContextSanitizer
 from raglab.telemetry import TraceSink, build_trace_event
-from raglab.verification import GroundingReport, verify_answer
+from raglab.verification import GroundingDetector, GroundingReport, verify_answer
 
 INDEX_FORMAT = "raglab.pipeline"
 INDEX_VERSION = 1
@@ -93,6 +93,7 @@ class RAGPipeline:
         sanitizer: Cleans documents on ingest and results before prompting.
         cache: Optional :class:`SemanticCache`, cleared on every corpus change.
         trace_sink: Receives a :class:`TraceEvent` per answer.
+        detector: Optional :class:`GroundingDetector` used instead of the word check.
         candidate_pool: Candidates retrieved before reranking.
         mmr_lambda: Enables MMR diversity selection when set.
         max_context_tokens: Token budget for the context block.
@@ -113,6 +114,7 @@ class RAGPipeline:
         sanitizer: ContextSanitizer | None = None,
         cache: SemanticCache | None = None,
         trace_sink: TraceSink | None = None,
+        detector: GroundingDetector | None = None,
         candidate_pool: int = 15,
         mmr_lambda: float | None = None,
         max_context_tokens: int | None = None,
@@ -141,6 +143,7 @@ class RAGPipeline:
         self.sanitizer = sanitizer
         self.cache = cache
         self.trace_sink = trace_sink
+        self.detector = detector
         self.candidate_pool = candidate_pool
         self.mmr_lambda = mmr_lambda
         self.max_context_tokens = max_context_tokens
@@ -444,7 +447,9 @@ class RAGPipeline:
         )
 
     def _finish(self, prepared: _PreparedQuestion, text: str, generation_ms: float) -> Answer:
-        grounding = verify_answer(text, prepared.selected)
+        grounding = verify_answer(
+            text, prepared.selected, question=prepared.question, detector=self.detector
+        )
         trace = PipelineTrace(
             retrieval_ms=prepared.retrieval_ms,
             rerank_ms=prepared.rerank_ms,

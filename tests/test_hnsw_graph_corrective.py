@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import random
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from raglab import (
     Document,
     ExtractiveGenerator,
     Generator,
+    GroundingDetector,
     HashingEmbedder,
     InMemoryVectorStore,
     RAGPipeline,
@@ -352,6 +354,68 @@ def test_corrective_rag_default_rrf_cache_blank_variants_and_guardrails() -> Non
         CorrectiveRAG(default_pipeline, min_top_score=-0.1)
     with pytest.raises(ValueError):
         CorrectiveRAG(default_pipeline, min_grounded_ratio=1.5)
+
+
+class _HalfSupportedGenerator(Generator):
+    def generate(self, question: str, prompt: str, results: Sequence[SearchResult]) -> str:
+        return (
+            "Switch PgBouncer pool mode to transaction. [1] "
+            "Provision NVIDIA hardware nodes in Oregon. [1]"
+        )
+
+
+def test_corrective_rag_requires_every_claim_unless_the_ratio_is_lowered() -> None:
+    pipeline = RAGPipeline(generator=_HalfSupportedGenerator())
+    pipeline.ingest([Document(id="pg.md", text="Switch PgBouncer pool mode to transaction.")])
+    question = "How do we fix the PgBouncer pool mode?"
+
+    strict = CorrectiveRAG(pipeline, min_top_score=0.0).ask(question)
+    lenient = CorrectiveRAG(pipeline, min_top_score=0.0, min_grounded_ratio=0.5).ask(question)
+
+    assert strict.decision == "abstained"
+    assert lenient.decision == "accepted"
+    assert lenient.answer.grounding.is_verified is False
+
+
+class _IntroductionGenerator(Generator):
+    def generate(self, question: str, prompt: str, results: Sequence[SearchResult]) -> str:
+        return "Here is what helps:"
+
+
+def test_corrective_rag_never_accepts_an_answer_without_claims() -> None:
+    pipeline = RAGPipeline(generator=_IntroductionGenerator())
+    pipeline.ingest([Document(id="pg.md", text="Switch PgBouncer pool mode to transaction.")])
+
+    outcome = CorrectiveRAG(pipeline, min_top_score=0.0, min_grounded_ratio=0.0).ask("PgBouncer?")
+
+    assert outcome.decision == "abstained"
+
+
+class _QuestionRecorder(GroundingDetector):
+    def __init__(self) -> None:
+        self.questions: list[str] = []
+
+    def unsupported_spans(
+        self, question: str, answer: str, contexts: Sequence[str]
+    ) -> list[tuple[int, int]]:
+        self.questions.append(question)
+        return []
+
+
+def test_corrective_rag_judges_a_rewritten_search_against_the_original_question() -> None:
+    detector = _QuestionRecorder()
+    pipeline = RAGPipeline(detector=detector)
+    pipeline.ingest([Document(id="k8s.md", text="Raise memory limits after OOMKilled pods.")])
+    crag = CorrectiveRAG(
+        pipeline,
+        expander=AcronymQueryExpander({"oom": "OOMKilled memory limits"}),
+        min_top_score=0.0,
+    )
+
+    outcome = crag.ask("Why OOM?")
+
+    assert outcome.decision == "rewritten"
+    assert detector.questions[-1] == "Why OOM?"
 
 
 def test_corrective_rag_does_not_cache_relaxed_answer_under_original_filters() -> None:

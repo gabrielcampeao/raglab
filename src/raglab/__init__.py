@@ -67,7 +67,7 @@ from raglab.security import ContextSanitizer, SecurityFinding, strip_invisible_c
 from raglab.server import create_server
 from raglab.telemetry import InMemoryTraceSink, JsonlTraceSink, TraceEvent, TraceSink
 from raglab.vectorstore import InMemoryVectorStore, VectorStore
-from raglab.verification import GroundingReport, verify_answer
+from raglab.verification import GroundingDetector, GroundingReport, verify_answer
 
 __all__ = [
     "DEFAULT_TEMPLATE",
@@ -94,6 +94,7 @@ __all__ = [
     "ExtractiveGenerator",
     "GenerationError",
     "Generator",
+    "GroundingDetector",
     "GroundingReport",
     "HNSWVectorStore",
     "HashingEmbedder",
