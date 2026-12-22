@@ -20,8 +20,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from raglab import Generator, OpenAICompatibleGenerator, load_cases
+from raglab import GenerationError, Generator, OpenAICompatibleGenerator, load_cases
 from raglab.evaluation import _contains_facts
+from raglab.prompting import format_context
 
 UNRELATED, CLOSE = "unanswerable", "near_miss"
 
@@ -35,20 +36,32 @@ def measure(generator: Generator, sources: int, context_tokens: int) -> list[dic
     pipeline = build_incident_copilot(generator=generator, max_context_tokens=context_tokens)
     rows: list[dict[str, Any]] = []
     for case in load_cases(BENCHMARK_PATH):
-        answer = pipeline.ask(case.question, k=sources, filters=case.filter_map or None)
-        context = "\n".join(source.chunk.text for source in answer.sources)
         facts = case.expected_facts
-        rows.append(
-            {
-                "category": case.category,
-                "question": case.question,
+        row = {
+            "category": case.category,
+            "question": case.question,
+            "answer": "",
+            "right": False if facts else None,
+            "facts_in_context": False if facts else None,
+            "refused": False,
+            "verified": False,
+            "error": "",
+        }
+        try:
+            answer = pipeline.ask(case.question, k=sources, filters=case.filter_map or None)
+        except GenerationError as error:
+            row["error"] = str(error)
+        else:
+            refused = answer.grounding.abstained
+            row |= {
                 "answer": answer.text,
-                "right": _contains_facts(answer.text, facts) if facts else None,
-                "facts_in_context": _contains_facts(context, facts) if facts else None,
-                "refused": answer.grounding.abstained,
+                "refused": refused,
                 "verified": answer.grounding.is_verified,
             }
-        )
+            if facts:
+                row["right"] = not refused and _contains_facts(answer.text, facts)
+                row["facts_in_context"] = _contains_facts(format_context(answer.sources), facts)
+        rows.append(row)
         print(f"{len(rows)}: {case.question}", file=sys.stderr)
     return rows
 
@@ -90,6 +103,9 @@ def main(argv: list[str] | None = None) -> int:
     generator = OpenAICompatibleGenerator(args.model, base_url=args.base_url, timeout=args.timeout)
     rows = measure(generator, args.sources, args.context_tokens)
     summary = summarize(rows)
+    failed = sum(bool(row["error"]) for row in rows)
+    if failed:
+        print(f"{failed} requests failed and count as neither right nor refused", file=sys.stderr)
     for name, score in summary.items():
         low, high = score["interval"]
         print(f"{name:<30} {score['hits']} of {score['total']}  ({low:.0%} to {high:.0%})")

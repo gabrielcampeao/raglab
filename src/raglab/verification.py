@@ -18,27 +18,30 @@ _ORDERED_MARKER = re.compile(r"(?<![^\s*_])(\d{1,2})[.)][ \t]+(?!\[)")
 _HEADING = re.compile(r"#{1,6}\s")
 _NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)*")
 _WHOLE_NUMBER = re.compile(r"^(\d+)\.0+$")
-_ABSTENTION_PATTERN = re.compile(
-    r"could not find an answer|insufficient context|not contain the answer"
-    r"|(?:^|\b(?:i\s+am|we\s+are|i['\u2019]m|we['\u2019]re)\s+)unable\s+to\s+answer\b"
-    r"|(?:^|\b(?:i|we)\s+)(?:cannot|can't|can\u2019t)\s+answer\s+(?:this|that|the\s+question|from|based)\b"
-    r"|\b(?:i|we)\s+(?:do\s+not|don't|don\u2019t)\s+know\b"
-)
+_EMPTY_CITATION = re.compile(r"\[(?:none|no\s+(?:\w+\s+)?sources?)\]")
+_GIVEN = r"(?:provided|given|supplied|retrieved)"
 _SOURCES = (
-    r"(?:(?:provided|given|supplied|retrieved)\s+(?:documents?|sources?|information|text)"
-    r"|context|passages?)(?:\s+provided)?"
+    rf"(?:{_GIVEN}\s+(?:context|passages?|documents?|sources?|information|text)"
+    rf"|(?:context|passages?)(?:\s+{_GIVEN})?)"
 )
 _MISSING_PATTERN = re.compile(
-    rf"\b{_SOURCES}\s+(?:do(?:es)?\s+not|don't|don\u2019t|doesn't|doesn\u2019t)\s+(?:\w+ly\s+)?"
+    r"(?:i|we)\s+(?:do\s+not|don't)\s+know\b"
+    r"|(?:(?:i\s+am|we\s+are|i'm|we're)\s+)?unable\s+to\s+answer\b"
+    r"|(?:i|we)\s+(?:cannot|can't)\s+answer\b"
+    r"|(?:i|we)\s+could\s+not\s+find\b"
+    r"|insufficient\s+(?:context|information)\b"
+    rf"|(?:the|these)\s+{_SOURCES}\s+(?:do\s+not|does\s+not|don't|doesn't)\s+(?:\w+ly\s+)?"
     r"(?:contain|mention|provide|specify|include|state|say|give|address|cover|describe|explain)\b"
-    r"|\bnot\s+(?:\w+ly\s+)?(?:contained|mentioned|provided|specified|included|stated|given"
-    rf"|available|found|covered)\s+in\s+(?:(?:the|these|any\s+of\s+the)\s+)?(?:\w+\s+)?{_SOURCES}\b"
+    r"|(?:it|this|that|the)\b.*\bnot\s+(?:\w+ly\s+)?(?:contained|mentioned|provided|specified"
+    rf"|included|stated|given|available|found|covered)\s+in\s+(?:the|these)\s+{_SOURCES}$"
 )
-_LEADING_LINK = re.compile(r"^(?:therefore|thus|hence|unfortunately|sorry),?\s+")
-_ADDED_CLAUSE = re.compile(
-    r"\b(?:and|but|so|therefore|thus|hence|however|instead|although|though|while|yet|then|except"
-    r"|only)\b|[:;]"
+_LEAD_IN = re.compile(rf"based\s+on\s+(?:the|these)\s+{_SOURCES}$")
+_CLAUSE_SPLIT = re.compile(
+    r"[,;:()\[\]\u2013\u2014]|\s-+\s"
+    r"|\b(?:and|but|so|as|because|since|which|if|unless|until|therefore|thus|hence|however|instead"
+    r"|although|though|while|yet|then|except|only|unfortunately|sorry)\b"
 )
+_ASKED_WHICH = re.compile(r"\b(know|say|state|specify|mention|explain)\s+which\b")
 
 
 @dataclass(frozen=True)
@@ -106,11 +109,15 @@ def _cited_texts(source_texts: Sequence[str], cited: tuple[int, ...]) -> list[st
     return [text for index, text in enumerate(source_texts, start=1) if not cited or index in cited]
 
 
-def _reports_missing_answer(text: str) -> bool:
-    plain = _LEADING_LINK.sub("", text.lower())
-    if _ADDED_CLAUSE.search(plain):
-        return False
-    return any(pattern.search(plain) for pattern in (_ABSTENTION_PATTERN, _MISSING_PATTERN))
+def _is_refusal(text: str, question_terms: set[str]) -> bool:
+    plain = _EMPTY_CITATION.sub("", text.lower().replace("\u2019", "'"))
+    plain = _ASKED_WHICH.sub(r"\1 what", plain)
+    clauses = [clause.strip(" .!?*_#") for clause in _CLAUSE_SPLIT.split(plain)]
+    missing = [_MISSING_PATTERN.match(clause) is not None for clause in clauses]
+    return any(missing) and all(
+        is_missing or _LEAD_IN.match(clause) or question_terms.issuperset(tokenize(clause))
+        for clause, is_missing in zip(clauses, missing, strict=True)
+    )
 
 
 def _is_claim(text: str) -> bool:
@@ -222,15 +229,18 @@ def verify_answer(
 
     A sentence is supported when enough of its words and all of its numbers appear in the
     sources it cites, or in any source when it cites none. Headings and lines that only
-    introduce a list are not counted. An answer whose every sentence says that the sources lack
-    something is a refusal, with or without citations. This does not measure meaning. Pass a
-    detector to replace the word and number check with a model that does.
+    introduce a list are not counted. This does not measure meaning. Pass a detector to
+    replace the word and number check with a model that does.
+
+    An answer is a refusal when every sentence says that the sources lack something, with or
+    without citations. Such a sentence may repeat the question, but any other statement or
+    number in it makes the answer one to check.
 
     Args:
         answer_text: Generated answer.
         sources: Sources the answer was generated from, in citation order.
         min_sentence_support: Share of a sentence's content words that must appear in a source.
-        question: Question that was asked. Only a detector reads it.
+        question: Question that was asked. A refusal may repeat its words, and a detector reads it.
         detector: Optional :class:`GroundingDetector` that judges the claims.
     """
     stripped = answer_text.strip()
@@ -243,12 +253,17 @@ def verify_answer(
         )
         for segment in _split_claim_segments(stripped)
     ]
-    claims = [index for index, (text, _) in enumerate(parts) if _is_claim(text)]
-
+    source_texts = [_source_text(source) for source in sources]
+    question_terms = set(tokenize(question))
     abstained = (
         not stripped
         or stripped == NO_ANSWER
-        or (bool(claims) and all(_reports_missing_answer(parts[index][0]) for index in claims))
+        or (
+            bool(parts)
+            and all(_is_refusal(text, question_terms) for text, _ in parts)
+            and _numbers(" ".join(text for text, _ in parts))
+            <= _numbers("\n".join([question, *source_texts]))
+        )
     )
 
     if abstained and not invalid_citations:
@@ -261,7 +276,7 @@ def verify_answer(
             grounded_ratio=1.0,
         )
 
-    source_texts = [_source_text(source) for source in sources]
+    claims = [index for index, (text, _) in enumerate(parts) if _is_claim(text)]
     flagged: set[int] = set()
     if detector is not None:
         flagged = _detect_unsupported(parts, claims, source_texts, question, detector)

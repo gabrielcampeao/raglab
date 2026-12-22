@@ -58,7 +58,7 @@ Ask it something the documents do not cover, such as `"Who won the 2022 World Cu
 | Question | Measured result | Where |
 | --- | --- | --- |
 | Does it find the right document? | nDCG@10 of 0.670 with BM25 and 0.713 with a small neural model, in line with the published scores | [SciFact](#public-beir-benchmark), 300 public questions |
-| Does it catch a made up answer? | 134 of 160 caught. It also rejects 282 of 715 good answers | [RAGTruth](#finding-invented-answers-on-ragtruth), answers marked by people |
+| Does it catch a made up answer? | 134 of 160 caught. It also rejects 281 of 715 good answers | [RAGTruth](#finding-invented-answers-on-ragtruth), answers marked by people |
 | Is the answer right without a language model? | 8 of 20 | [example system](#pipeline-stage-ablation) |
 | Does it refuse when the documents do not say? | 4 of 4 questions about something unrelated, but only 1 of 12 about a missing detail of something they do cover | [example system](#pipeline-stage-ablation) |
 
@@ -205,7 +205,7 @@ python scripts/benchmark_beir.py --dataset nfcorpus --neural --json docs/benchma
 
 | Check | Invented answers caught | Good answers rejected | Balanced accuracy | CPU time |
 | --- | --- | --- | --- | --- |
-| Words and numbers (default) | 134 of 160 (83.8%, 78% to 89%) | 282 of 715 (39.4%, 35% to 43%) | 0.72 | 1 ms |
+| Words and numbers (default) | 134 of 160 (83.8%, 78% to 89%) | 281 of 715 (39.3%, 35% to 43%) | 0.72 | 1 ms |
 | `LettuceGroundingDetector` (17M parameters) | 118 of 160 (73.8%, 66% to 81%) | 138 of 715 (19.3%, 16% to 23%) | 0.77 | 56 ms |
 
 * The default check needs no model and is strict. It catches more invented answers than the neural one, and it also rejects about two good answers in five. Treat a rejection as a reason to look, not as proof of an error.
@@ -501,10 +501,10 @@ raglab/
 │   └── integrations/            Qdrant, pgvector, Chroma, OpenAI/Ollama/sentence-transformers embedders, rerankers, LettuceDetect
 ├── projects/incident_copilot/   SRE triage copilot, 12 doc corpus, 36 case benchmark
 ├── examples/                    Eight progressive runnable scripts (01_quickstart to 08_hnsw_graph_corrective)
-├── scripts/                     Chart generator, BEIR and RAGTruth benchmarks, commit message checker
+├── scripts/                     Chart generator, BEIR, RAGTruth and language model benchmarks, commit message checker
 ├── deploy/compose.yaml          Local Docker stack (Qdrant + PostgreSQL pgvector + Ollama)
 ├── docs/
-│   ├── benchmarks/              Raw BEIR and RAGTruth results written by the scripts
+│   ├── benchmarks/              Raw results written by the benchmark scripts
 │   ├── assets/                  Geometric SVG brand mark plus seven deterministic architecture & benchmark charts
 │   ├── how_rag_works.md         Core mathematical derivations (TFIDF, BM25, RRF, MMR)
 │   ├── advanced_rag_patterns.md Study of Small to Big, Decomposition, HyDE, Lost in the Middle, CRAG, and GraphRAG

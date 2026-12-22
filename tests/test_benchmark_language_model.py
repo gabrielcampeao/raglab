@@ -2,7 +2,7 @@ from collections.abc import Sequence
 
 from scripts.benchmark_language_model import measure, summarize, wilson
 
-from raglab import Generator, SearchResult
+from raglab import GenerationError, Generator, SearchResult
 
 
 class _Scripted(Generator):
@@ -38,3 +38,28 @@ def test_more_sources_bring_more_facts_to_the_model() -> None:
 def test_wilson_interval_stays_between_zero_and_one() -> None:
     assert wilson(0, 10) == [0.0, 0.2775]
     assert wilson(16, 20) == [0.584, 0.9193]
+
+
+class _Broken(Generator):
+    def generate(self, question: str, prompt: str, results: Sequence[SearchResult]) -> str:
+        if "HTTP status" in question:
+            raise GenerationError("timed out")
+        return "I do not know whether it returns 422."
+
+
+def test_a_failed_request_keeps_the_other_answers_and_is_not_a_refusal() -> None:
+    rows = measure(_Broken(), sources=3, context_tokens=260)
+    failed = [row for row in rows if row["error"]]
+
+    assert len(rows) == 36
+    assert [(row["right"], row["refused"]) for row in failed] == [(False, False)]
+
+
+def test_a_refusal_that_names_the_fact_is_not_a_right_answer() -> None:
+    class _Hedging(Generator):
+        def generate(self, question: str, prompt: str, results: Sequence[SearchResult]) -> str:
+            return "I do not know whether it returns HTTP 422 for a payload hash."
+
+    rows = measure(_Hedging(), sources=3, context_tokens=260)
+    assert not any(row["right"] and row["refused"] for row in rows)
+    assert any(row["refused"] for row in rows)

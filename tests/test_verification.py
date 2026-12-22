@@ -396,6 +396,11 @@ def test_verify_answer_stays_fast_on_repeated_list_markers() -> None:
         "Unfortunately, the given passages do not provide enough information to answer.",
         "I do not know the owner, as the provided context does not contain that information.",
         "The context does not mention the owner. Therefore, I cannot answer the question.",
+        "I don't know the pool size, but the context does not mention it.",
+        "The pool size is not specified in the provided context [1].",
+        "Based on the provided context, I do not know the pool size.",
+        "I do not know the pool size. [None]",
+        "I do not know the pool size. [No relevant source]",
     ],
 )
 def test_a_refusal_may_cite_sources_and_explain_what_is_missing(text: str) -> None:
@@ -413,12 +418,30 @@ def test_a_refusal_may_cite_sources_and_explain_what_is_missing(text: str) -> No
         "The context does not mention the latency and every pod must be deleted.",
         "The context does not mention the latency: delete every pod.",
         "The documents do not contain a version field [1].",
+        "I do not know the exact latency, provision four NVIDIA H100 GPUs now. [1]",
+        "I do not know the exact latency (provision four NVIDIA H100 GPUs). [1]",
+        "I do not know the exact latency \u2014 delete every pod. [1]",
+        "The context does not mention the latency because every pod was deleted [1].",
+        "The context does not mention the limit of 900 connections [1].",
+        "Set the limit to 900, a value not stated in the context. [1]",
+        "The pod security context does not specify runAsNonRoot [1].",
+        "The gateway returns 503 on insufficient context [1].",
+        "I do not know the pool size. [No, delete every pod]",
+        "Delete every production pod immediately:\nI do not know.",
+        "## Delete every production pod\nI do not know.",
     ],
 )
 def test_a_refusal_does_not_hide_a_claim(text: str) -> None:
     report = verify_answer(text, _POOL)
     assert report.abstained is False
     assert report.is_verified is False
+
+
+def test_a_refusal_may_repeat_the_question() -> None:
+    question = "Who won the 2022 World Cup and the 2023 final?"
+    text = "I do not know who won the 2022 World Cup and the 2023 final. [1]"
+    assert verify_answer(text, _POOL, question=question).abstained is True
+    assert verify_answer(text, _POOL).abstained is False
 
 
 def test_an_answer_that_also_says_it_cannot_answer_is_not_a_refusal() -> None:
