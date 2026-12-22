@@ -37,7 +37,7 @@ RAGLAB_CHROMA=1 \
 pytest tests/integration -rs
 ```
 
-Set `RAGLAB_REQUIRE_LIVE=1` to turn a missing backend into a failure instead of a skip, as CI does. Real model tests for the sentence-transformers adapter run with `RAGLAB_MODEL_TESTS=1`.
+Set `RAGLAB_REQUIRE_LIVE=1` to turn a missing backend into a failure instead of a skip, as CI does. Real model tests for the sentence-transformers and LettuceDetect adapters run with `RAGLAB_MODEL_TESTS=1`.
 
 ### Retrieval benchmarks
 
@@ -45,6 +45,15 @@ Set `RAGLAB_REQUIRE_LIVE=1` to turn a missing backend into a failure instead of 
 
 ```bash
 python scripts/benchmark_beir.py --dataset scifact --neural --json docs/benchmarks/beir_scifact.json
+```
+
+### Grounding benchmark
+
+`scripts/benchmark_ragtruth.py` measures `verify_answer` on answers labeled by people. Tune on the train split and run the test split once, with the final code:
+
+```bash
+python scripts/benchmark_ragtruth.py --split train
+python scripts/benchmark_ragtruth.py --neural --json docs/benchmarks/ragtruth_qa.json
 ```
 
 ## Engineering conventions

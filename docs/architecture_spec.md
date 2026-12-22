@@ -57,14 +57,17 @@ Fixed `top_k` counts chunks, not tokens, so three large chunks can overflow a ti
 `verify_answer` inspects the generated answer against the retrieved `SearchResult` sequence and returns a `GroundingReport`:
 * `abstained`: true when the answer matches `NO_ANSWER` or explicit refusal patterns.
 * `cited_indices` and `invalid_citations`: parses `[n]` markers and flags indices outside `1..len(sources)`.
-* `grounded_sentences` and `total_sentences`: checks each non abstaining claim sentence for content token overlap (at least `0.4` of the sentence content terms) against the cited chunks, or against all retrieved chunks when the sentence carries no citation.
-* `grounded_ratio`: `grounded_sentences / total_sentences` (`1.0` on valid abstention with empty claims, `0.0` when invalid citations appear without support).
+* `grounded_sentences` and `total_sentences`: checks each non abstaining claim sentence for content token overlap (at least `0.4` of the sentence content terms) and for its numbers, all of which must appear, against the cited chunks, or against all retrieved chunks when the sentence carries no citation.
+* `grounded_ratio`: `grounded_sentences / total_sentences` (`1.0` on valid abstention with empty claims, `0.0` when invalid citations appear without support). `is_verified` needs every sentence grounded and no invalid citation.
+* `unsupported_claims`: the sentences that failed, for display or a retry.
+
+A `GroundingDetector` passed to `verify_answer` or `RAGPipeline` replaces the word and number rule. It returns character spans, each claim is judged against the sources it cites, and citation bounds are still checked by `verify_answer`.
 
 In `ExtractiveGenerator`, requiring minimum query overlap (`min_shared_terms` and `min_overlap_ratio`) prevents weak single word coincidences on common technical nouns from fabricating answers to out of scope questions.
 
 ### 7. Which retrieval metrics matter beyond Hit Rate and MRR?
 
-`Hit@k` is binary and ignores rank; `MRR` stops at the first relevant hit and ignores second or third required documents. Adding `ndcg` (`NDCG@k` using binary document relevance deduplicated by first appearance of each source, or chunk level relevance) and `precision` (`Precision@k`) exposes ranking decay and noise in the context window. Grouping metrics by query category (`exact_signal`, `paraphrase`, `scoped_triage`, `unanswerable`) reveals *where* each retriever wins or breaks.
+`Hit@k` is binary and ignores rank; `MRR` stops at the first relevant hit and ignores second or third required documents. Adding `ndcg` (`NDCG@k` using binary document relevance deduplicated by first appearance of each source, or chunk level relevance) and `precision` (`Precision@k`) exposes ranking decay and noise in the context window. Grouping metrics by query category (`exact_signal`, `paraphrase`, `scoped_triage`, `unanswerable`, `near_miss`) reveals *where* each retriever wins or breaks.
 
 ### 8. How do we produce publication quality charts without adding heavy plotting dependencies or risking stale numbers?
 
@@ -74,7 +77,7 @@ A pure Python SVG renderer in `scripts/generate_charts.py` executes the benchmar
 
 * `RAGPipeline()` keeps the original single stage defaults (`markdown_aware=False`, `reranker=None`, `mmr_lambda=None`, `max_context_tokens=None`), while `build_incident_copilot()` and opt in CLI flags activate the full two stage stack.
 * `ExtractiveGenerator` defaults to `min_shared_terms=1` and `min_overlap_ratio=0.0`. When stricter values are configured, `effective_min_terms = min(min_shared_terms, len(query_terms))` ensures single token queries remain answerable, evaluating overlap against chunk body plus section terms and accepting candidates that satisfy `effective_overlap >= effective_min_terms` along with either `coverage >= min_overlap_ratio` or at least `max(3, min_shared_terms)` direct sentence term matches.
-* `EvalCase` stays frozen and hashable by storing `category: str = "general"`, `answerable: bool = True`, and `filters: tuple[tuple[str, str], ...] = ()`. `evaluate_retrieval` scores only `answerable=True` cases (`load_cases` rejects answerable cases without `relevant_sources` and non boolean `answerable` values, and scoring raises `ValueError` when no answerable cases exist) and forwards `filters=case.filter_map` whenever `retrieve` accepts a `filters` keyword parameter. `evaluate_by_category` returns `dict[str, RetrievalReport]` across categories that contain answerable cases, while `evaluate_pipeline` evaluates both answerable grounding and unanswerable abstention across the full dataset.
+* `EvalCase` stays frozen and hashable by storing `category: str = "general"`, `answerable: bool = True`, `filters: tuple[tuple[str, str], ...] = ()`, and `expected_facts: tuple[str, ...] = ()`. `evaluate_retrieval` scores only `answerable=True` cases (`load_cases` rejects answerable cases without `relevant_sources` and non boolean `answerable` values, and scoring raises `ValueError` when no answerable cases exist) and forwards `filters=case.filter_map` whenever `retrieve` accepts a `filters` keyword parameter. `evaluate_by_category` returns `dict[str, RetrievalReport]` across categories that contain answerable cases, while `evaluate_pipeline` evaluates both answerable grounding and unanswerable abstention across the full dataset.
 
 ## Module and directory design
 
@@ -82,10 +85,10 @@ A pure Python SVG renderer in `scripts/generate_charts.py` executes the benchmar
 * `src/raglab/retrievers.py`: adds optional `filters: Mapping[str, str] | None = None` to `Retriever.retrieve`, `DenseRetriever`, `BM25Retriever`, and `HybridRetriever`, plus `matches_filters`.
 * `src/raglab/reranking.py`: defines `Reranker`, `CrossTermReranker`, and `diversify_mmr`.
 * `src/raglab/prompting.py`: adds `estimate_tokens` and `pack_context`.
-* `src/raglab/verification.py`: defines `GroundingReport` and `verify_answer`.
+* `src/raglab/verification.py`: defines `GroundingReport`, `GroundingDetector` and `verify_answer`.
 * `src/raglab/generation.py`: upgrades `ExtractiveGenerator` with configurable `min_overlap_ratio` / `min_shared_terms` so unanswerable queries abstain reliably instead of matching a stray word.
 * `src/raglab/pipeline.py`: adds `PipelineTrace`, optional `reranker`, `mmr_lambda`, `max_context_tokens`, `markdown_aware` chunking, `filters` in `retrieve`/`ask`, and attaches `trace` and `grounding` to `Answer`.
-* `src/raglab/evaluation.py`: adds `EvalCase.category` and `EvalCase.answerable`, `ndcg` and `precision` on `RetrievalReport`, `EndToEndReport`, `evaluate_by_category`, and `evaluate_pipeline`.
+* `src/raglab/evaluation.py`: adds `EvalCase.category`, `EvalCase.answerable` and `EvalCase.expected_facts`, `ndcg` and `precision` on `RetrievalReport`, `EndToEndReport`, `evaluate_by_category`, and `evaluate_pipeline`.
 * `src/raglab/cli.py`: exposes `ask`, `search`, `evaluate` and `serve`, with `--rerank`, `--mmr`, `--max-tokens`, `--filter key=value`, `--backend` and related flags.
 * `projects/incident_copilot/`:
   * `corpus/runbooks/*.md`, `corpus/postmortems/*.md`, `corpus/architecture/*.md` (12 realistic SRE documents)

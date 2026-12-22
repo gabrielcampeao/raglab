@@ -6,6 +6,10 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+* `LettuceGroundingDetector` checks answers with a 17M parameter model on CPU, through the new `lettucedetect` extra. Pass it as `RAGPipeline(detector=...)` or `verify_answer(..., detector=...)`, or write your own `GroundingDetector`.
+* `GroundingReport.unsupported_claims` lists the sentences that failed the check.
+* `scripts/benchmark_ragtruth.py` measures `verify_answer` on RAGTruth, a public set of model answers with every invented part marked by people. Results live in `docs/benchmarks/ragtruth_qa.json`.
+* `EvalCase.expected_facts` and `EndToEndReport.answer_accuracy` compare answers with the facts they should contain. The Incident Copilot benchmark lists them for its 20 answerable questions and gains 12 questions that ask for a missing detail of a covered system.
 * `SentenceTransformerEmbedder` and `CrossEncoderReranker` run local neural embeddings and cross encoder reranking through the new `sentence-transformers` extra. They load lazily, so the core keeps zero runtime dependencies, and BGE models get their query prefix automatically.
 * `scripts/benchmark_beir.py` measures the retrievers on public BEIR datasets with nDCG@10 and Recall@100. Results for SciFact and NFCorpus live in `docs/benchmarks/` and match published BM25 and `bge-small-en-v1.5` scores.
 * `RAGPipeline.ask_stream` and `Generator.stream` produce answers piece by piece, with server sent events support in `OpenAICompatibleGenerator`. `POST /v1/ask` streams when the body sets `"stream": true`.
@@ -27,10 +31,13 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+* `GroundingReport.is_verified` requires every claim to be supported. Half was enough before, so an invented sentence passed next to a true one. `CorrectiveRAG` follows the same rule by default. The default check also rejects good answers that paraphrase, so with a language model give the pipeline a detector, or pass `min_grounded_ratio=0.5` for the old threshold.
+* The README reports right answers and correct refusals instead of "Verified E2E", which stayed near 1.0 because the extractive generator copies its sentences from the sources.
 * `load_directory` skips files inside hidden folders such as `.git` or `.cache` while still loading dotfiles placed in visible folders, and a file that is not valid UTF 8 now raises a `ValueError` naming that file instead of a bare decode error.
 
 ### Fixed
 
+* `verify_answer` rejects a claim with a number that is not in the cited sources, stops counting list markers such as `1.`, headings and introduction lines as claims, and recognizes refusals such as "Unable to answer based on given passages". On the RAGTruth test split it catches 134 of 160 invented answers, up from 19, and rejects 282 of 715 good ones, up from 37.
 * `ContextSanitizer` also checks the section title and the source of a chunk, because both appear in the prompt. A Markdown heading with an injected instruction used to reach the model without a finding.
 * `RAGPipeline.ingest` keeps the last document when an id appears twice in the same call. It used to index both under the same chunk ids, and an index saved that way could not be loaded.
 * The streaming route held the pipeline lock while writing to the client, so one client that stopped reading blocked every other request. Generation now runs in a worker that stops when the request ends, and the handler writes outside the lock with a 120 second deadline.
