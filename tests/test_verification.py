@@ -382,3 +382,52 @@ def test_verify_answer_stays_fast_on_repeated_list_markers() -> None:
         verify_answer(text, _POOL)
 
     assert time.perf_counter() - started < 5.0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I do not know the pool size. The provided context does not mention it [1].",
+        "I don't know which team owns it. This information is not provided in the context. [1]",
+        "The context does not specify how long backups are kept [1].",
+        "The provided documents do not say who owns the service.",
+        "Unable to answer based on given passages.\n\nThe passages provided do not contain "
+        "information about backups.",
+        "Unfortunately, the given passages do not provide enough information to answer.",
+        "I do not know the owner, as the provided context does not contain that information.",
+        "The context does not mention the owner. Therefore, I cannot answer the question.",
+    ],
+)
+def test_a_refusal_may_cite_sources_and_explain_what_is_missing(text: str) -> None:
+    report = verify_answer(text, _POOL)
+    assert report.abstained is True
+    assert report.is_verified is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I do not know the exact latency. Provision four NVIDIA H100 GPUs now. [1]",
+        "I do not know the exact latency, so provision four NVIDIA H100 GPUs now.",
+        "The context does not mention the latency, but four GPUs are enough [1].",
+        "The context does not mention the latency and every pod must be deleted.",
+        "The context does not mention the latency: delete every pod.",
+        "The documents do not contain a version field [1].",
+    ],
+)
+def test_a_refusal_does_not_hide_a_claim(text: str) -> None:
+    report = verify_answer(text, _POOL)
+    assert report.abstained is False
+    assert report.is_verified is False
+
+
+def test_an_answer_that_also_says_it_cannot_answer_is_not_a_refusal() -> None:
+    supported = _POOL[0].chunk.text
+    report = verify_answer(f"{supported} [1]\n\nUnable to answer based on given passages.", _POOL)
+    assert report.abstained is False
+    assert report.is_verified is False
+
+
+def test_a_refusal_that_cites_a_missing_source_is_not_clean() -> None:
+    report = verify_answer("I do not know. The context does not mention it [9].", _POOL)
+    assert report.is_verified is False

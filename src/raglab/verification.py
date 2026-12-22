@@ -24,6 +24,21 @@ _ABSTENTION_PATTERN = re.compile(
     r"|(?:^|\b(?:i|we)\s+)(?:cannot|can't|can\u2019t)\s+answer\s+(?:this|that|the\s+question|from|based)\b"
     r"|\b(?:i|we)\s+(?:do\s+not|don't|don\u2019t)\s+know\b"
 )
+_SOURCES = (
+    r"(?:(?:provided|given|supplied|retrieved)\s+(?:documents?|sources?|information|text)"
+    r"|context|passages?)(?:\s+provided)?"
+)
+_MISSING_PATTERN = re.compile(
+    rf"\b{_SOURCES}\s+(?:do(?:es)?\s+not|don't|don\u2019t|doesn't|doesn\u2019t)\s+(?:\w+ly\s+)?"
+    r"(?:contain|mention|provide|specify|include|state|say|give|address|cover|describe|explain)\b"
+    r"|\bnot\s+(?:\w+ly\s+)?(?:contained|mentioned|provided|specified|included|stated|given"
+    rf"|available|found|covered)\s+in\s+(?:(?:the|these|any\s+of\s+the)\s+)?(?:\w+\s+)?{_SOURCES}\b"
+)
+_LEADING_LINK = re.compile(r"^(?:therefore|thus|hence|unfortunately|sorry),?\s+")
+_ADDED_CLAUSE = re.compile(
+    r"\b(?:and|but|so|therefore|thus|hence|however|instead|although|though|while|yet|then|except"
+    r"|only)\b|[:;]"
+)
 
 
 @dataclass(frozen=True)
@@ -89,6 +104,13 @@ def _source_text(result: SearchResult) -> str:
 
 def _cited_texts(source_texts: Sequence[str], cited: tuple[int, ...]) -> list[str]:
     return [text for index, text in enumerate(source_texts, start=1) if not cited or index in cited]
+
+
+def _reports_missing_answer(text: str) -> bool:
+    plain = _LEADING_LINK.sub("", text.lower())
+    if _ADDED_CLAUSE.search(plain):
+        return False
+    return any(pattern.search(plain) for pattern in (_ABSTENTION_PATTERN, _MISSING_PATTERN))
 
 
 def _is_claim(text: str) -> bool:
@@ -200,8 +222,9 @@ def verify_answer(
 
     A sentence is supported when enough of its words and all of its numbers appear in the
     sources it cites, or in any source when it cites none. Headings and lines that only
-    introduce a list are not counted. This does not measure meaning. Pass a detector to
-    replace the word and number check with a model that does.
+    introduce a list are not counted. An answer whose every sentence says that the sources lack
+    something is a refusal, with or without citations. This does not measure meaning. Pass a
+    detector to replace the word and number check with a model that does.
 
     Args:
         answer_text: Generated answer.
@@ -211,19 +234,21 @@ def verify_answer(
         detector: Optional :class:`GroundingDetector` that judges the claims.
     """
     stripped = answer_text.strip()
-    lowered = stripped.lower()
     cited_indices = _unique_ints(_CITATION_PATTERN.findall(stripped))
     invalid_citations = tuple(index for index in cited_indices if index < 1 or index > len(sources))
-    segments = _split_claim_segments(stripped) if stripped else []
+    parts = [
+        (
+            " ".join(_CITATION_PATTERN.sub("", segment).split()),
+            _unique_ints(_CITATION_PATTERN.findall(segment)),
+        )
+        for segment in _split_claim_segments(stripped)
+    ]
+    claims = [index for index, (text, _) in enumerate(parts) if _is_claim(text)]
 
     abstained = (
         not stripped
         or stripped == NO_ANSWER
-        or (
-            not cited_indices
-            and len(segments) <= 1
-            and _ABSTENTION_PATTERN.search(lowered) is not None
-        )
+        or (bool(claims) and all(_reports_missing_answer(parts[index][0]) for index in claims))
     )
 
     if abstained and not invalid_citations:
@@ -236,14 +261,6 @@ def verify_answer(
             grounded_ratio=1.0,
         )
 
-    parts = [
-        (
-            " ".join(_CITATION_PATTERN.sub("", segment).split()),
-            _unique_ints(_CITATION_PATTERN.findall(segment)),
-        )
-        for segment in segments
-    ]
-    claims = [index for index, (text, _) in enumerate(parts) if _is_claim(text)]
     source_texts = [_source_text(source) for source in sources]
     flagged: set[int] = set()
     if detector is not None:
