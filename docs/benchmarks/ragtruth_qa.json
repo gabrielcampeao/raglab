@@ -1,0 +1,47 @@
+{
+  "dataset": "RAGTruth QA",
+  "commit": "c103204b9ce28d6bbad859304bf30de72b8ed8fe",
+  "split": "test",
+  "answers": 875,
+  "questions": 150,
+  "results": [
+    {
+      "system": "words and numbers",
+      "caught": 134,
+      "invented_answers": 160,
+      "catch_rate": 0.8375,
+      "catch_rate_95": [
+        0.775,
+        0.8944
+      ],
+      "false_alarms": 282,
+      "supported_answers": 715,
+      "false_alarm_rate": 0.3944,
+      "false_alarm_rate_95": [
+        0.3548,
+        0.4348
+      ],
+      "balanced_accuracy": 0.7215,
+      "ms_per_answer": 1.2
+    },
+    {
+      "system": "KRLabsOrg/tinylettuce-ettin-17m-en",
+      "caught": 118,
+      "invented_answers": 160,
+      "catch_rate": 0.7375,
+      "catch_rate_95": [
+        0.6605,
+        0.8061
+      ],
+      "false_alarms": 138,
+      "supported_answers": 715,
+      "false_alarm_rate": 0.193,
+      "false_alarm_rate_95": [
+        0.1603,
+        0.2293
+      ],
+      "balanced_accuracy": 0.7722,
+      "ms_per_answer": 55.7
+    }
+  ]
+}
