@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 import math
+import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,13 +21,17 @@ RetrieveFunction = Callable[..., Sequence[SearchResult]]
 
 @dataclass(frozen=True)
 class EvalCase:
-    """One labeled question with its relevant sources."""
+    """One labeled question with its relevant sources.
+
+    ``expected_facts`` lists the words or numbers a right answer must contain.
+    """
 
     question: str
     relevant_sources: tuple[str, ...]
     category: str = "general"
     answerable: bool = True
     filters: tuple[tuple[str, str], ...] = ()
+    expected_facts: tuple[str, ...] = ()
 
     @property
     def filter_map(self) -> dict[str, str]:
@@ -49,7 +54,11 @@ class RetrievalReport:
 
 @dataclass(frozen=True)
 class EndToEndReport:
-    """Retrieval metrics plus grounding, abstention accuracy and latency."""
+    """Retrieval metrics plus grounding, answer and abstention accuracy, and latency.
+
+    ``answer_accuracy`` is the share of answers that contain every expected fact, over the
+    cases that list any. It is ``None`` when no case does.
+    """
 
     cases: int
     answerable_cases: int
@@ -59,6 +68,7 @@ class EndToEndReport:
     verified_rate: float
     abstention_accuracy: float
     mean_latency_ms: float
+    answer_accuracy: float | None = None
 
 
 def _accepts_filters(retrieve: RetrieveFunction) -> bool:
@@ -159,6 +169,18 @@ def evaluate_by_category(
     }
 
 
+def _plain(text: str) -> str:
+    return " ".join(text.replace("`", "").lower().split())
+
+
+def _contains_facts(text: str, facts: Iterable[str]) -> bool:
+    plain = _plain(re.sub(r"\[\d+\]", "", text))
+    return all(
+        re.search(rf"(?<!\w)(?<!\d[.,]){re.escape(_plain(fact))}(?!\w|[.,]\d)", plain)
+        for fact in facts
+    )
+
+
 def evaluate_pipeline(
     pipeline: RAGPipeline, cases: Iterable[EvalCase], k: int = 3
 ) -> EndToEndReport:
@@ -174,6 +196,7 @@ def evaluate_pipeline(
     abstained_traps = 0
     unanswerable_total = 0
     verified_total = 0
+    right_answers: list[bool] = []
     latency_total = 0.0
 
     for case in case_list:
@@ -187,6 +210,8 @@ def evaluate_pipeline(
                 else [result.chunk.source for result in answer.sources[:k]]
             )
             ranked_answerable.append((case, sources))
+            if case.expected_facts:
+                right_answers.append(_contains_facts(answer.text, case.expected_facts))
             if answer.grounding.abstained:
                 grounded_scores.append(0.0)
             else:
@@ -213,6 +238,7 @@ def evaluate_pipeline(
         verified_rate=verified_total / len(case_list),
         abstention_accuracy=abstention_accuracy,
         mean_latency_ms=latency_total / len(case_list),
+        answer_accuracy=sum(right_answers) / len(right_answers) if right_answers else None,
     )
 
 
@@ -253,6 +279,13 @@ def load_cases(path: str | Path) -> list[EvalCase]:
         if answerable and not sources:
             raise ValueError(f"Case {index} is answerable but lists no relevant sources")
         filters = _parse_filters(item.get("filters"), index)
+        facts = item.get("expected_facts", [])
+        if not isinstance(facts, list) or not all(
+            isinstance(fact, str) and fact.strip() for fact in facts
+        ):
+            raise ValueError(f"Case {index} 'expected_facts' must be a list of non empty strings")
+        if facts and not answerable:
+            raise ValueError(f"Case {index} has 'expected_facts' but is not answerable")
         cases.append(
             EvalCase(
                 question=str(question),
@@ -260,6 +293,7 @@ def load_cases(path: str | Path) -> list[EvalCase]:
                 category=category,
                 answerable=answerable,
                 filters=filters,
+                expected_facts=tuple(facts),
             )
         )
     return cases

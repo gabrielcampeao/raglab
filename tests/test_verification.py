@@ -1,6 +1,12 @@
+import time
+from collections.abc import Sequence
+
+import pytest
+
 from raglab.generation import NO_ANSWER
-from raglab.models import Chunk, SearchResult
-from raglab.verification import verify_answer
+from raglab.models import Chunk, Document, SearchResult
+from raglab.pipeline import RAGPipeline
+from raglab.verification import GroundingDetector, verify_answer
 
 
 def _source(name: str, text: str) -> SearchResult:
@@ -105,3 +111,274 @@ def test_verify_answer_does_not_treat_conditional_dont_know_as_abstention() -> N
 def test_verify_answer_accepts_first_person_abstention() -> None:
     assert verify_answer("I don't know based on the provided context.", []).abstained is True
     assert verify_answer("The context does not contain the answer.", []).abstained is True
+
+
+def test_verify_answer_rejects_a_changed_number() -> None:
+    sources = [_source("pg.md", "Cap default_pool_size at 60 per primary core group.")]
+
+    right = verify_answer("Cap default_pool_size at 60 per primary core group. [1]", sources)
+    wrong = verify_answer("Cap default_pool_size at 6000 per primary core group. [1]", sources)
+
+    assert right.is_verified is True
+    assert wrong.is_verified is False
+
+
+def test_verify_answer_reads_a_number_in_the_cited_source_only() -> None:
+    sources = [
+        _source("pg.md", "Cap the pool at 60 connections."),
+        _source("lag.md", "Lag stays below 90 seconds."),
+    ]
+
+    assert verify_answer("Cap the pool at 90 connections. [1]", sources).is_verified is False
+
+
+def test_verify_answer_accepts_the_same_number_with_thousands_separators() -> None:
+    sources = [_source("lag.md", "The consumer group falls 150000 messages behind the log head.")]
+
+    report = verify_answer(
+        "The consumer group falls 150,000 messages behind the log head. [1]", sources
+    )
+
+    assert report.is_verified is True
+
+
+def test_verify_answer_requires_every_claim_to_be_supported() -> None:
+    sources = [_source("pg.md", "Switch PgBouncer pool mode to transaction.")]
+
+    report = verify_answer(
+        "Switch PgBouncer pool mode to transaction. [1] "
+        "Provision NVIDIA hardware nodes in Oregon. [1]",
+        sources,
+    )
+
+    assert report.grounded_ratio == 0.5
+    assert report.unsupported_claims == ("Provision NVIDIA hardware nodes in Oregon.",)
+    assert report.is_verified is False
+
+
+def test_verify_answer_does_not_count_list_markers_as_claims() -> None:
+    sources = [
+        _source("pg.md", "Switch PgBouncer pool mode to transaction. Terminate idle sessions.")
+    ]
+
+    report = verify_answer(
+        "1. Switch PgBouncer pool mode to transaction. [1]\n2) Terminate idle sessions. [1]\n"
+        "* Terminate idle sessions. [1]",
+        sources,
+    )
+
+    assert report.total_sentences == 3
+    assert report.unsupported_claims == ()
+    assert report.is_verified is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Unable to answer based on given passages.",
+        "I cannot answer the question from the provided context.",
+        "I can't answer that based on these documents.",
+        "Sorry, I am unable to answer that.",
+    ],
+)
+def test_verify_answer_recognizes_common_refusals(text: str) -> None:
+    report = verify_answer(text, [_source("pg.md", "Switch PgBouncer pool mode.")])
+
+    assert report.abstained is True
+    assert report.is_verified is True
+
+
+def test_verify_answer_does_not_count_an_introduction_as_a_claim() -> None:
+    sources = [_source("pg.md", "Switch PgBouncer pool mode to transaction.")]
+
+    listed = verify_answer(
+        "Here is what helps:\n* Switch PgBouncer pool mode to transaction. [1]", sources
+    )
+    alone = verify_answer("Here is what helps:", sources)
+    with_number = verify_answer(
+        "Restart all 40 replicas first:\n* Switch PgBouncer pool mode to transaction. [1]", sources
+    )
+
+    assert listed.total_sentences == 1
+    assert listed.is_verified is True
+    assert alone.is_verified is False
+    assert with_number.unsupported_claims == ("Restart all 40 replicas first:",)
+
+
+def test_verify_answer_without_sources_supports_nothing() -> None:
+    report = verify_answer("Switch PgBouncer pool mode.", [], min_sentence_support=0.0)
+
+    assert report.is_verified is False
+
+
+class _KeywordDetector(GroundingDetector):
+    def __init__(self, keyword: str) -> None:
+        self.keyword = keyword
+        self.calls: list[tuple[str, str, tuple[str, ...]]] = []
+
+    def unsupported_spans(
+        self, question: str, answer: str, contexts: Sequence[str]
+    ) -> list[tuple[int, int]]:
+        self.calls.append((question, answer, tuple(contexts)))
+        start = answer.find(self.keyword)
+        if start < 0 or any(self.keyword in context for context in contexts):
+            return []
+        return [(start, start + len(self.keyword))]
+
+
+def test_detector_replaces_the_word_check_and_marks_the_claim_it_touches() -> None:
+    sources = [_source("pg.md", "Switch PgBouncer pool mode to transaction.")]
+    detector = _KeywordDetector("session")
+
+    report = verify_answer(
+        "Change how the pooler works. [1]\nSwitch PgBouncer pool mode to session. [1]",
+        sources,
+        question="How do we fix the pool?",
+        detector=detector,
+    )
+
+    assert report.total_sentences == 2
+    assert report.unsupported_claims == ("Switch PgBouncer pool mode to session.",)
+    assert detector.calls == [
+        (
+            "How do we fix the pool?",
+            "Change how the pooler works.\nSwitch PgBouncer pool mode to session.",
+            ("Switch PgBouncer pool mode to transaction.",),
+        )
+    ]
+
+
+def test_detector_judges_each_claim_against_the_sources_it_cites() -> None:
+    sources = [
+        _source("pg.md", "Switch PgBouncer pool mode to transaction."),
+        _source("tls.md", "Rotate the edge certificate."),
+    ]
+
+    right = verify_answer(
+        "Switch to transaction. [1] Rotate the certificate. [2]",
+        sources,
+        detector=_KeywordDetector("transaction"),
+    )
+    wrong = verify_answer(
+        "Switch to transaction. [2] Rotate the certificate. [2]",
+        sources,
+        detector=_KeywordDetector("transaction"),
+    )
+
+    assert right.is_verified is True
+    assert wrong.unsupported_claims == ("Switch to transaction.",)
+
+
+def test_detector_is_not_asked_about_refusals_or_missing_sources() -> None:
+    detector = _KeywordDetector("anything")
+
+    assert verify_answer(NO_ANSWER, [], detector=detector).is_verified is True
+    assert verify_answer("Switch the pool mode.", [], detector=detector).is_verified is False
+    assert verify_answer("Switch the pool mode. [7]", [], detector=detector).is_verified is False
+    assert detector.calls == []
+
+
+def test_pipeline_uses_the_detector_it_is_given() -> None:
+    detector = _KeywordDetector("transaction")
+    pipeline = RAGPipeline(detector=detector)
+    pipeline.ingest([Document(id="pg.md", text="Switch PgBouncer pool mode to transaction.")])
+
+    answer = pipeline.ask("Which PgBouncer pool mode do we switch to?")
+
+    assert answer.grounding.is_verified is True
+    assert detector.calls[0][0] == "Which PgBouncer pool mode do we switch to?"
+
+
+def test_detector_is_called_once_per_group_of_cited_sources() -> None:
+    sources = [_source("pg.md", "Switch the pool mode."), _source("tls.md", "Rotate it.")]
+    detector = _KeywordDetector("anything")
+
+    verify_answer(
+        "Do this:\nSwitch the pool mode. [1]\nRotate it. [2]\nSwitch the pool mode again. [1]",
+        sources,
+        detector=detector,
+    )
+
+    assert [contexts for _, _, contexts in detector.calls] == [
+        ("Switch the pool mode.",),
+        ("Rotate it.",),
+    ]
+
+
+_POOL = [
+    _source("pg.md", "Switch PgBouncer pool mode to transaction. Cap the pool at 60 per group.")
+]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Cap the pool per group at\n6000. [1]",
+        "Cap the pool per group at\n90. Switch PgBouncer pool mode. [1]",
+        "Cap the pool per group at 1. Switch PgBouncer pool mode.",
+        "Cap the pool per group at 1. Cap the pool at 2. Switch PgBouncer pool mode.",
+    ],
+)
+def test_verify_answer_checks_a_number_that_only_looks_like_a_list_marker(text: str) -> None:
+    assert verify_answer(text, _POOL).is_verified is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Do this: 1. Switch PgBouncer pool mode. [1] 2. Cap the pool at 60 per group. [1]",
+        "Do this\n1. Switch PgBouncer pool mode [1]\n2. Cap the pool at 60 per group [1]",
+        "1. Switch PgBouncer pool mode [1]\n```\npool mode transaction\n```\n2. Cap the pool [1]",
+        "## Fix\nSwitch PgBouncer pool mode to transaction. [1]",
+        "**Mitigation steps:**\nSwitch PgBouncer pool mode to transaction. [1]",
+        "Cap the pool at 60.0 per group. [1]",
+    ],
+)
+def test_verify_answer_accepts_supported_claims_in_markdown(text: str) -> None:
+    report = verify_answer(text, _POOL)
+
+    assert report.unsupported_claims == ()
+    assert report.is_verified is True
+
+
+def test_verify_answer_checks_numbers_in_headings() -> None:
+    report = verify_answer("## Cap at 6000\nSwitch PgBouncer pool mode. [1]", _POOL)
+
+    assert report.unsupported_claims == ("## Cap at 6000",)
+
+
+def test_verify_answer_keeps_versions_apart() -> None:
+    sources = [_source("py.md", "The worker needs Python 3.10 to start.")]
+
+    assert verify_answer("The worker needs Python 3.1 to start. [1]", sources).is_verified is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Customers are unable to answer login prompts for 9000 minutes.",
+        "Clients cannot answer the question in 9000 minutes.",
+    ],
+)
+def test_verify_answer_does_not_take_a_claim_about_others_for_a_refusal(text: str) -> None:
+    assert verify_answer(text, _POOL).abstained is False
+
+
+def test_verify_answer_reads_numbered_headings_and_bold_items() -> None:
+    report = verify_answer(
+        "## 1. Fix\n**1. Switch PgBouncer pool mode** [1]\n"
+        "**2. Cap the pool at 60** [1]\n## 2. Done",
+        _POOL,
+    )
+
+    assert report.total_sentences == 2
+    assert report.is_verified is True
+
+
+def test_verify_answer_stays_fast_on_repeated_list_markers() -> None:
+    started = time.perf_counter()
+
+    for text in ("1. a " * 20_000, "1. 2. " * 20_000, "x 1. " * 20_000):
+        verify_answer(text, _POOL)
+
+    assert time.perf_counter() - started < 5.0

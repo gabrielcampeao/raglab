@@ -38,7 +38,7 @@ A RAG pipeline can fail even when `NDCG@3 = 1.00`, and it can appear to succeed 
 
 1. **Context Relevance (`Query -> Retrieved Chunks`):** Do the retrieved chunks focus on the question without dragging in noisy filler? Measured offline via `Precision@k` and `NDCG@k` against labeled sources, or online via reranker margin distributions.
 2. **Groundedness / Faithfulness (`Retrieved Chunks -> Answer`):** Is every claim in the answer supported by the cited passages? Measured deterministically in `raglab` by `GroundingReport.grounded_ratio` and `invalid_citations == ()`.
-3. **Answer Relevance & Calibration (`Query -> Answer`):** Does the answer address what the user asked when evidence exists, and **abstain cleanly** when evidence is absent? Measured in `EndToEndReport` via `verified_rate` and `abstention_accuracy`.
+3. **Answer Relevance & Calibration (`Query -> Answer`):** Does the answer address what the user asked when evidence exists, and **abstain cleanly** when evidence is absent? Measured in `EndToEndReport` via `answer_accuracy`, which looks for the `expected_facts` of each case in the answer, and `abstention_accuracy`. `verified_rate` belongs to the second link: an answer can be fully supported and still miss the question.
 
 ## 3. Calibration matrix on answerable versus unanswerable queries
 
@@ -49,7 +49,7 @@ Production traffic always contains questions outside the indexed corpus. Evaluat
 | **Evidence present (`answerable=True`)** | Grounded hit (verify `[n]` support) | False abstention (recall or threshold too strict) |
 | **Evidence absent (`answerable=False`)** | **Hallucinated citation** (severe trust failure) | **Valid trap refusal** (`abstention_accuracy`) |
 
-Include at least `15%` to `20%` adversarial out of scope questions in every benchmark suite (`projects/incident_copilot/benchmark.json` dedicates 4 of 24 cases to unanswerable infrastructure traps sharing surface nouns like `timeout`, `gateway`, and `table`).
+Include at least `15%` to `20%` adversarial out of scope questions in every benchmark suite (`projects/incident_copilot/benchmark.json` dedicates 16 of 36 cases to them: 4 about systems the corpus never mentions and 12 near misses that ask for a missing detail of a covered system). Near misses are the harder half, because the retrieved passage looks right.
 
 ## 4. Ten production failure modes and remediation playbook
 

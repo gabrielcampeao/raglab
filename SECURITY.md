@@ -36,7 +36,7 @@ Naive semantic caches index only the query embedding, allowing User B querying u
 
 ### 4. Citation bounds and hallucination verification (`src/raglab/verification.py`)
 
-`verify_answer` validates that every `[n]` marker falls within `1..len(sources)`, checks lexical claim support per sentence against the cited passage, and rejects responses that mix refusal phrases with unsupported claims.
+`verify_answer` validates that every `[n]` marker falls within `1..len(sources)`, checks that the words and numbers of each sentence appear in the cited passage, and rejects responses that mix refusal phrases with unsupported claims. One unsupported sentence is enough to reject the answer. It is a filter and not a proof: the measured error rates are in the RAGTruth section of the README.
 
 ### 5. HTTP server limits (`src/raglab/server.py`)
 

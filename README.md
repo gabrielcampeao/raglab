@@ -71,6 +71,7 @@ For mathematical derivations and research studies, read [docs/how_rag_works.md](
 | **OpenAI / vLLM / LiteLLM Embeddings** | [OpenAIEmbedder](src/raglab/integrations/embeddings.py) | Calls `/v1/embeddings` (`text-embedding-3-small`, `text-embedding-3-large`, `BAAI/bge-m3`) with Matryoshka `dimensions` support |
 | **Ollama Local Embeddings** | [OllamaEmbedder](src/raglab/integrations/embeddings.py) | Calls `/api/embed` for local `nomic-embed-text` and `mxbai-embed-large` models |
 | **Local neural models** | [SentenceTransformerEmbedder, CrossEncoderReranker](src/raglab/integrations/sentence_transformers.py) | Runs `BAAI/bge-small-en-v1.5` embeddings and `cross-encoder/ms-marco-MiniLM-L-6-v2` reranking on your machine with `pip install "raglab[sentence-transformers]"`, loaded lazily so the core stays dependency free |
+| **LettuceDetect** | [LettuceGroundingDetector](src/raglab/integrations/lettucedetect.py) | Checks answers against their sources with a 17M parameter token classifier on CPU, with `pip install "raglab[lettucedetect]"` |
 | **Cohere / TEI / vLLM Rerank** | [CohereCompatibleReranker](src/raglab/integrations/rerankers.py) | Calls `/rerank` cross encoder endpoints (`rerank-v3.5`, `bge-reranker-v2-m3`) over first stage candidate pools |
 | **Docker Infrastructure** | [deploy/compose.yaml](deploy/compose.yaml) | Ready to run local stack with `qdrant/qdrant`, `pgvector/pgvector:pg16`, and `ollama/ollama` |
 
@@ -86,19 +87,20 @@ Every chart below is rendered deterministically from [benchmark_results.json](pr
 
 ![Pipeline ablation benchmark](docs/assets/retrieval_ablation.svg)
 
-| Configuration | Chunks | Hit@1 | MRR@3 | NDCG@3 | Multi doc NDCG@3 | Trap abstention | Verified E2E | Mean latency |
+| Configuration | Chunks | Hit@1 | MRR@3 | NDCG@3 | Multi doc NDCG@3 | Right answers | Correct refusals | Mean latency |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `dense` (128d unigram hash, unfiltered) | 66 | 0.90 | 0.95 | 0.93 | 0.67 | 0.25 | 0.88 | 0.7 ms |
-| `tfidf` (unigram cosine, unfiltered) | 66 | 1.00 | 1.00 | 0.98 | 0.87 | 0.00 | 0.83 | 2.8 ms |
-| `bm25` (lexical Okapi BM25, unfiltered) | 66 | 1.00 | 1.00 | 0.98 | 0.87 | 0.00 | 0.83 | 0.4 ms |
-| `hybrid_rrf` (Dense + BM25 + metadata prefilter) | 66 | 1.00 | 1.00 | 0.96 | 0.74 | 0.00 | 0.83 | 3.0 ms |
-| `senior_full` (Markdown + Hybrid RRF + Rerank + MMR + Guardrail) | 43 | 1.00 | 1.00 | 1.00 | 0.97 | 1.00 | 0.96 | 3.1 ms |
+| `dense` (128d unigram hash, unfiltered) | 66 | 0.90 | 0.95 | 0.93 | 0.67 | 6 of 20 | 2 of 16 | 0.7 ms |
+| `tfidf` (unigram cosine, unfiltered) | 66 | 1.00 | 1.00 | 0.98 | 0.87 | 7 of 20 | 0 of 16 | 2.2 ms |
+| `bm25` (lexical Okapi BM25, unfiltered) | 66 | 1.00 | 1.00 | 0.98 | 0.87 | 7 of 20 | 0 of 16 | 0.3 ms |
+| `hybrid_rrf` (Dense + BM25 + metadata prefilter) | 66 | 1.00 | 1.00 | 0.96 | 0.74 | 6 of 20 | 0 of 16 | 2.8 ms |
+| `senior_full` (Markdown + Hybrid RRF + Rerank + MMR + Guardrail) | 43 | 1.00 | 1.00 | 1.00 | 0.97 | 8 of 20 | 5 of 16 | 3.0 ms |
 
 Key observations from the benchmark data:
 
 1. **RRF without MMR degrades multi document questions (`0.74` vs `0.97` Multi doc `NDCG@3`).** When a question requires both a runbook and a postmortem, three sibling chunks from the longer document score high in both BM25 and Dense retrieval and fill all top 3 RRF slots. Applying `CrossTermReranker` and `diversify_mmr(lambda_weight=0.65)` suppresses redundant siblings and restores `Recall@3` to `1.00`.
-2. **Unguarded generators fail out of scope traps (`0.00` to `0.25` abstention).** Four benchmark queries target unindexed infrastructure (`GraphQL federation timeouts`, `NVIDIA H100 nodes`, `Brazil SMS vendors`, `Snowflake archive tables`). Coverage gating plus `verify_answer` lifts trap abstention to `1.00` and end to end verified accuracy to `0.96`.
-3. **Markdown aware chunking shrinks the index by 35 percent (`43` vs `66` chunks)** while keeping fenced SQL blocks intact and attaching section breadcrumbs.
+2. **The right document does not guarantee the right answer.** `senior_full` ranks a relevant document first for all 20 answerable questions, yet only 8 of its answers contain every fact listed in `expected_facts`. `ExtractiveGenerator` copies the sentences that share the most words with the question, and those often describe the symptom instead of the fix.
+3. **Close questions are the hard ones to refuse.** The coverage gate in `senior_full` turns down all 4 questions about systems the documents never mention. It turns down only 1 of the 12 that ask for a missing detail of something they do cover, such as the Redis version or the number of Kafka brokers.
+4. **Markdown aware chunking shrinks the index by 35 percent (`43` vs `66` chunks)** while keeping fenced SQL blocks intact and attaching section breadcrumbs.
 
 ### Chunk size versus token cost
 
@@ -145,6 +147,25 @@ BM25 and `bge-small-en-v1.5` land on their published scores for both datasets (S
 pip install -e ".[sentence-transformers]"
 python scripts/benchmark_beir.py --dataset scifact --neural --json docs/benchmarks/beir_scifact.json
 python scripts/benchmark_beir.py --dataset nfcorpus --neural --json docs/benchmarks/beir_nfcorpus.json
+```
+
+### Finding invented answers on RAGTruth
+
+[scripts/benchmark_ragtruth.py](scripts/benchmark_ragtruth.py) runs `verify_answer` on [RAGTruth](https://github.com/ParticleMedia/RAGTruth), where people marked every invented part in answers from six language models. An answer counts as caught when `is_verified` is false. These are the 875 question answering responses of the test split, with 95% intervals that resample whole questions:
+
+| Check | Invented answers caught | Good answers rejected | Balanced accuracy | CPU time |
+| --- | --- | --- | --- | --- |
+| Words and numbers (default) | 134 of 160 (83.8%, 78% to 89%) | 282 of 715 (39.4%, 35% to 43%) | 0.72 | 1 ms |
+| `LettuceGroundingDetector` (17M parameters) | 118 of 160 (73.8%, 66% to 81%) | 138 of 715 (19.3%, 16% to 23%) | 0.77 | 56 ms |
+
+* The default check needs no model and is strict. It catches more invented answers than the neural one, and it also rejects about two good answers in five. Treat a rejection as a reason to look, not as proof of an error.
+* The neural check rejects half as many good answers and has the better balance. It misses about one invented answer in four, so pick it when false alarms cost more than misses.
+* A verified answer is supported by its sources. It can still miss the point of the question, which is why the ablation above counts right answers separately.
+* The rules and the threshold of the default check were chosen on the train split. The test split only measured the result.
+
+```bash
+pip install -e ".[lettucedetect]"
+python scripts/benchmark_ragtruth.py --neural --json docs/benchmarks/ragtruth_qa.json
 ```
 
 ## 4. Example system: Atlas Pay Incident Copilot
@@ -290,6 +311,19 @@ restored = RAGPipeline(markdown_aware=True)
 restored.load_index("index/pipeline.json")
 ```
 
+Every answer is checked against the sources it cites. By default a sentence passes when enough of its words and all of its numbers appear there, and `unsupported_claims` lists the ones that fail. Pass a detector to check meaning with a small local model instead (`pip install "raglab[lettucedetect]"`, Python 3.11 or newer):
+
+```python
+from raglab import RAGPipeline
+from raglab.integrations import LettuceGroundingDetector
+
+pipeline = RAGPipeline(detector=LettuceGroundingDetector())
+pipeline.ingest_directory("projects/incident_copilot/corpus")
+
+answer = pipeline.ask("What burn rate threshold pages Sev1 immediately?")
+print(answer.grounding.is_verified, answer.grounding.unsupported_claims)
+```
+
 Wrap any stateless embedder in `CachedEmbedder` to keep passage vectors in a SQLite file. Reloading an index, or restarting the server with `--index-file`, then embeds nothing that was embedded before, which matters with neural models and paid APIs. The cache keeps one namespace per model, so switching models never mixes vectors.
 
 ```python
@@ -366,7 +400,7 @@ curl -s http://127.0.0.1:8000/v1/ask \
 {
   "question": "What burn rate pages Sev1?",
   "answer": "... Page immediately (Sev1): `14.4x` error budget burn over both `5 minutes` and `1 hour` ... [1]",
-  "grounding": {"abstained": false, "cited_indices": [1], "invalid_citations": [], "grounded_sentences": 2, "total_sentences": 2, "grounded_ratio": 1.0, "verified": true},
+  "grounding": {"abstained": false, "cited_indices": [1], "invalid_citations": [], "grounded_sentences": 2, "total_sentences": 2, "grounded_ratio": 1.0, "unsupported_claims": [], "verified": true},
   "trace": {"retrieval_ms": 0.74, "rerank_ms": 0.0, "generation_ms": 0.12, "total_ms": 1.06, "candidates_retrieved": 2, "candidates_selected": 2, "context_tokens": 195, "cache_hit": false, "ranked_sources": ["architecture/slo_and_burn_rates.md", "architecture/slo_and_burn_rates.md"]},
   "sources": [{"chunk_id": "architecture/slo_and_burn_rates.md#1", "source": "architecture/slo_and_burn_rates.md", "section": "...", "score": 0.032787, "text": "..."}]
 }
@@ -388,7 +422,7 @@ curl -s http://127.0.0.1:8000/v1/ask \
 * The core indexes live in memory inside one process. They work well up to tens of thousands of chunks. Beyond that, use the Qdrant, `pgvector` or Chroma adapters.
 * The built in embedders (`HashingEmbedder`, `TfidfEmbedder`) are lexical and do not understand synonyms. On BEIR they score well below BM25 (see the benchmark above), so use `SentenceTransformerEmbedder`, `OpenAIEmbedder` or `OllamaEmbedder` for dense retrieval in real use.
 * `ExtractiveGenerator` quotes sentences from the sources instead of writing new text. Use `OpenAICompatibleGenerator` for fluent answers and keep `verify_answer` on to catch unsupported claims.
-* Grounding checks measure word overlap, not semantic entailment. They catch invented facts that share no words with the sources, but not every subtle misreading.
+* The default grounding check compares words and numbers, not meaning. It misses a claim that reuses the words of a source to say something else, and it rejects good answers that paraphrase. `LettuceGroundingDetector` raises fewer false alarms and catches somewhat fewer invented answers (see the RAGTruth results above). Neither replaces a person for answers that matter.
 * The HTTP server handles one pipeline call at a time behind a lock. Only the optional write routes are authenticated. It fits local use, demos and internal tools.
 * Without `--index-file`, documents added through `/v1/ingest` live in memory only and a restart rebuilds the index from `--data`. With it, the JSON file becomes the record, so back it up like any other data file.
 * Dense retrieval with a stateless embedder (hashing, sentence-transformers, OpenAI, Ollama) indexes incrementally: a write embeds only new text and only touches changed chunks in the vector store. BM25, TF IDF and the entity graph still rebuild on every write. They are in memory and cheap at the corpus sizes above, but the cost grows with the corpus.
@@ -422,13 +456,13 @@ raglab/
 │   ├── evaluation.py            Hit@k, MRR, NDCG@k, Precision@k, and EndToEndReport
 │   ├── pipeline.py              Instrumented RAGPipeline with PipelineTrace
 │   ├── cli.py                   Command line interface (ask, search, evaluate, serve)
-│   └── integrations/            Qdrant, pgvector, Chroma, OpenAI/Ollama/sentence-transformers embedders, rerankers
-├── projects/incident_copilot/   SRE triage copilot, 12 doc corpus, 24 case benchmark
+│   └── integrations/            Qdrant, pgvector, Chroma, OpenAI/Ollama/sentence-transformers embedders, rerankers, LettuceDetect
+├── projects/incident_copilot/   SRE triage copilot, 12 doc corpus, 36 case benchmark
 ├── examples/                    Eight progressive runnable scripts (01_quickstart to 08_hnsw_graph_corrective)
-├── scripts/                     Chart generator, BEIR benchmark, commit message checker
+├── scripts/                     Chart generator, BEIR and RAGTruth benchmarks, commit message checker
 ├── deploy/compose.yaml          Local Docker stack (Qdrant + PostgreSQL pgvector + Ollama)
 ├── docs/
-│   ├── benchmarks/              Raw BEIR results written by scripts/benchmark_beir.py
+│   ├── benchmarks/              Raw BEIR and RAGTruth results written by the scripts
 │   ├── assets/                  Geometric SVG brand mark plus seven deterministic architecture & benchmark charts
 │   ├── how_rag_works.md         Core mathematical derivations (TFIDF, BM25, RRF, MMR)
 │   ├── advanced_rag_patterns.md Study of Small to Big, Decomposition, HyDE, Lost in the Middle, CRAG, and GraphRAG
