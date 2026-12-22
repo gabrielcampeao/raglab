@@ -1,7 +1,13 @@
 import json
 from pathlib import Path
+from typing import Any
 
-from scripts.benchmark_ragtruth import interval, load, summarize
+import pytest
+from scripts.benchmark_ragtruth import delivery_row, interval, load, summarize
+
+ROOT = Path(__file__).resolve().parents[1]
+README = (ROOT / "README.md").read_text(encoding="utf-8")
+REPORT = json.loads((ROOT / "docs/benchmarks/ragtruth_qa.json").read_text(encoding="utf-8"))
 
 
 def _write(path: Path, rows: list[dict[str, object]]) -> None:
@@ -65,3 +71,32 @@ def test_interval_resamples_whole_questions() -> None:
 
     assert low <= 0.2
     assert high >= 0.8
+
+
+def test_delivery_row_splits_answers_into_shown_and_held_back() -> None:
+    """Of 1,000 answers, 500 are invented here and the check catches 4 in 5 of them."""
+    result = {"invented_answers": 10, "supported_answers": 10, "caught": 8, "false_alarms": 2}
+    assert delivery_row(result) == "500 | 100 (20.0%) | 500 | 100 |"
+    assert delivery_row(result, invented_share=0.1) == "740 | 20 (2.7%) | 260 | 180 |"
+
+
+@pytest.mark.parametrize("result", REPORT["results"], ids=lambda result: result["system"])
+def test_readme_tables_match_the_published_results(result: dict[str, Any]) -> None:
+    """Both tables of the README come from the results file."""
+    lines = README.splitlines()
+    assert any(line.endswith(f"| {delivery_row(result)}") for line in lines)
+    counts = (
+        f"{result['caught']} of {result['invented_answers']} ({result['catch_rate']:.1%}",
+        f"{result['false_alarms']} of {result['supported_answers']} "
+        f"({result['false_alarm_rate']:.1%}",
+        f"| {result['balanced_accuracy']:.2f} | {result['ms_per_answer']:.0f} ms |",
+    )
+    assert any(all(count in line for count in counts) for line in lines)
+
+
+def test_readme_says_what_a_better_model_changes() -> None:
+    """With 1 invented answer in 20, most of the answers held back are good."""
+    default = REPORT["results"][0]
+    _, _, held, good, _ = delivery_row(default, invented_share=0.05).split("|")
+    assert round(10 * int(good) / int(held)) == 9
+    assert "If only 1 answer in 20 were invented, 9 in 10 of those held back" in README

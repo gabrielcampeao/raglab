@@ -206,10 +206,10 @@ python scripts/benchmark_beir.py --dataset nfcorpus --neural --json docs/benchma
 | Check | Invented answers caught | Good answers rejected | Balanced accuracy | CPU time |
 | --- | --- | --- | --- | --- |
 | Words and numbers (default) | 134 of 160 (83.8%, 78% to 89%) | 281 of 715 (39.3%, 35% to 43%) | 0.72 | 1 ms |
-| `LettuceGroundingDetector` (17M parameters) | 118 of 160 (73.8%, 66% to 81%) | 138 of 715 (19.3%, 16% to 23%) | 0.77 | 56 ms |
+| `LettuceGroundingDetector` (17M parameters) | 118 of 160 (73.8%, 66% to 81%) | 138 of 715 (19.3%, 16% to 23%) | 0.77 | 62 ms |
 
 * The default check needs no model and is strict. It catches more invented answers than the neural one, and it also rejects about two good answers in five. Treat a rejection as a reason to look, not as proof of an error.
-* The neural check rejects half as many good answers and has the better balance. It misses about one invented answer in four, so pick it when false alarms cost more than misses.
+* The neural check rejects half as many good answers and has the better balance. It misses about one invented answer in four.
 * A verified answer is supported by its sources. It can still miss the point of the question, which is why the ablation above counts right answers separately.
 * The rules and the threshold of the default check were chosen on the train split. The test split only measured the result.
 
@@ -217,6 +217,20 @@ python scripts/benchmark_beir.py --dataset nfcorpus --neural --json docs/benchma
 pip install -e ".[lettucedetect]"
 python scripts/benchmark_ragtruth.py --neural --json docs/benchmarks/ragtruth_qa.json
 ```
+
+#### What that means for 1,000 answers
+
+Suppose you show only verified answers and send the rest to a person. With the share of invented answers in this benchmark, 18.3%, this happens:
+
+| Check | Shown | Wrong among those shown | Held back | Good but held back |
+| --- | ---: | ---: | ---: | ---: |
+| No check | 1000 | 183 (18.3%) | 0 | 0 |
+| Words and numbers (default) | 526 | 30 (5.7%) | 474 | 321 |
+| `LettuceGroundingDetector` | 707 | 48 (6.8%) | 293 | 158 |
+
+* **Use the neural check when somebody is waiting for the answer.** It shows a third more answers with about the same share of wrong ones, and people have 181 fewer answers to read. It costs 62 ms on a CPU, far less than writing the answer.
+* **Keep the default check when you cannot run a model,** or when a wrong answer costs much more than a late one.
+* **The better your language model, the more good answers a check holds back.** If only 1 answer in 20 were invented, 9 in 10 of those held back by the default check would be good. Count how often your own model invents before you decide to hide answers instead of adding a warning.
 
 ## 4. Example system: Atlas Pay Incident Copilot
 

@@ -141,6 +141,22 @@ def summarize(outcomes: Sequence[Outcome]) -> dict[str, Any]:
     }
 
 
+def delivery_row(result: dict[str, Any], invented_share: float | None = None) -> str:
+    """Return table cells for 1,000 answers when only the verified ones are shown.
+
+    ``invented_share`` replaces the share of invented answers measured in this benchmark.
+    """
+    invented, supported = result["invented_answers"], result["supported_answers"]
+    share = invented / (invented + supported) if invented_share is None else invented_share
+    caught = 1000 * share * result["caught"] / invented
+    rejected = 1000 * (1 - share) * result["false_alarms"] / supported
+    wrong, held = 1000 * share - caught, caught + rejected
+    return (
+        f"{1000 - held:.0f} | {wrong:.0f} ({wrong / (1000 - held):.1%}) | "
+        f"{held:.0f} | {rejected:.0f} |"
+    )
+
+
 def evaluate(answers: Sequence[LabeledAnswer], detector: GroundingDetector | None) -> list[Outcome]:
     outcomes: list[Outcome] = []
     for answer in answers:
@@ -182,6 +198,7 @@ def main(argv: list[str] | None = None) -> int:
             f"false alarms {summary['false_alarm_rate']:.1%}  "
             f"balanced accuracy {summary['balanced_accuracy']:.3f}  {latency:.1f} ms/answer"
         )
+        print(f"  shown, wrong, held back, good but held back: {delivery_row(summary)}")
     if args.json is not None:
         report = {
             "dataset": "RAGTruth QA",
