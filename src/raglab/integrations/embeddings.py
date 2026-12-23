@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from raglab.embeddings import Embedder
-from raglab.generation import DEFAULT_BASE_URL, GenerationError, Transport, urllib_transport
+from raglab.generation import DEFAULT_BASE_URL, GenerationError, Transport, bearer, urllib_transport
 from raglab.vectormath import Vector
 
 DEFAULT_OLLAMA_URL = "http://localhost:11434"
@@ -50,7 +50,7 @@ class OpenAIEmbedder(Embedder):
             return []
         headers = {"Content-Type": "application/json"}
         if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+            headers["Authorization"] = bearer(self.api_key)
         payload: dict[str, Any] = {"model": self.model, "input": list(texts)}
         if self.dimensions is not None:
             payload["dimensions"] = self.dimensions

@@ -221,3 +221,24 @@ def test_urllib_transport_wraps_malformed_upstream_body(monkeypatch: pytest.Monk
     )
     with pytest.raises(GenerationError):
         urllib_transport("http://upstream/v1", {}, {}, 1.0)
+
+
+@pytest.mark.parametrize("key", ["sk-test-123\r", "sk-test-123\n", " sk-test-123 "])
+def test_spaces_around_the_api_key_are_removed(key: str) -> None:
+    sent: list[dict[str, str]] = []
+
+    def transport(
+        url: str, headers: dict[str, str], payload: dict[str, Any], timeout: float
+    ) -> dict[str, Any]:
+        sent.append(headers)
+        return {"choices": [{"message": {"content": "ok"}}]}
+
+    OpenAICompatibleGenerator("m", api_key=key, transport=transport).generate("q", "p", [])
+    assert sent[0]["Authorization"] == "Bearer sk-test-123"
+
+
+def test_an_api_key_that_cannot_be_sent_is_not_printed() -> None:
+    generator = OpenAICompatibleGenerator("m", api_key="sk-test\r\n-123")
+    with pytest.raises(GenerationError) as caught:
+        generator.generate("q", "p", [])
+    assert "sk-test" not in str(caught.value)

@@ -205,6 +205,18 @@ def urllib_stream_transport(
         ) from error
 
 
+def bearer(api_key: str) -> str:
+    """Return the ``Authorization`` value for a key read from a file or the environment.
+
+    A key saved with a line break makes the HTTP client raise an error that quotes the whole
+    header, so spaces around it are removed and any other bad character is refused here.
+    """
+    key = api_key.strip()
+    if not (key.isascii() and key.isprintable()):
+        raise GenerationError("The API key has a character that an HTTP header cannot carry")
+    return f"Bearer {key}"
+
+
 class OpenAICompatibleGenerator(Generator):
     """Generate answers with any OpenAI compatible chat completions API.
 
@@ -245,7 +257,7 @@ class OpenAICompatibleGenerator(Generator):
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+            headers["Authorization"] = bearer(self.api_key)
         return headers
 
     def build_payload(self, prompt: str) -> dict[str, Any]:
