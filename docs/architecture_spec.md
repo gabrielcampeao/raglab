@@ -55,7 +55,7 @@ Fixed `top_k` counts chunks, not tokens, so three large chunks can overflow a ti
 ### 6. How do we verify grounding and catch unanswerable questions without calling a second LLM judge?
 
 `verify_answer` inspects the generated answer against the retrieved `SearchResult` sequence and returns a `GroundingReport`:
-* `abstained`: true when the answer matches `NO_ANSWER` or explicit refusal patterns.
+* `abstained`: true when the answer is `NO_ANSWER`, or when every sentence in it says that the sources lack something. Citations are allowed. A refusal followed by a claim is not a refusal, and the claim is checked.
 * `cited_indices` and `invalid_citations`: parses `[n]` markers and flags indices outside `1..len(sources)`.
 * `grounded_sentences` and `total_sentences`: checks each non abstaining claim sentence for content token overlap (at least `0.4` of the sentence content terms) and for its numbers, all of which must appear, against the cited chunks, or against all retrieved chunks when the sentence carries no citation.
 * `grounded_ratio`: `grounded_sentences / total_sentences` (`1.0` on valid abstention with empty claims, `0.0` when invalid citations appear without support). `is_verified` needs every sentence grounded and no invalid citation.

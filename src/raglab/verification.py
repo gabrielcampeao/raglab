@@ -9,21 +9,15 @@ from dataclasses import dataclass
 
 from raglab.generation import NO_ANSWER
 from raglab.models import SearchResult
+from raglab.refusal import CITATION, is_refusal
 from raglab.text import tokenize
 
-_CITATION_PATTERN = re.compile(r"\[(\d+)\]")
 _SEGMENT_SPLIT = re.compile(r"(?<=[.!?])\s+(?!\[)|(?<=\])\s+(?!\[)|\n+")
 _BULLET = re.compile(r"(?m)^[ \t]*[-*\u2022][ \t]+")
 _ORDERED_MARKER = re.compile(r"(?<![^\s*_])(\d{1,2})[.)][ \t]+(?!\[)")
 _HEADING = re.compile(r"#{1,6}\s")
 _NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)*")
 _WHOLE_NUMBER = re.compile(r"^(\d+)\.0+$")
-_ABSTENTION_PATTERN = re.compile(
-    r"could not find an answer|insufficient context|not contain the answer"
-    r"|(?:^|\b(?:i\s+am|we\s+are|i['\u2019]m|we['\u2019]re)\s+)unable\s+to\s+answer\b"
-    r"|(?:^|\b(?:i|we)\s+)(?:cannot|can't|can\u2019t)\s+answer\s+(?:this|that|the\s+question|from|based)\b"
-    r"|\b(?:i|we)\s+(?:do\s+not|don't|don\u2019t)\s+know\b"
-)
 
 
 @dataclass(frozen=True)
@@ -70,12 +64,7 @@ class GroundingDetector(ABC):
 
 
 def _unique_ints(values: list[str]) -> tuple[int, ...]:
-    seen: list[int] = []
-    for raw in values:
-        number = int(raw)
-        if number not in seen:
-            seen.append(number)
-    return tuple(seen)
+    return tuple(dict.fromkeys(int(value) for value in values))
 
 
 def _numbers(text: str) -> set[str]:
@@ -203,28 +192,29 @@ def verify_answer(
     introduce a list are not counted. This does not measure meaning. Pass a detector to
     replace the word and number check with a model that does.
 
+    An answer is a refusal when every clause says that the sources lack something, with or
+    without citations. Such a clause may repeat words of the question. Any other word in it
+    makes the answer one to check, so pass the question to recognize more refusals.
+
     Args:
         answer_text: Generated answer.
         sources: Sources the answer was generated from, in citation order.
         min_sentence_support: Share of a sentence's content words that must appear in a source.
-        question: Question that was asked. Only a detector reads it.
+        question: Question that was asked. A refusal may repeat its words, and a detector reads it.
         detector: Optional :class:`GroundingDetector` that judges the claims.
     """
     stripped = answer_text.strip()
-    lowered = stripped.lower()
-    cited_indices = _unique_ints(_CITATION_PATTERN.findall(stripped))
+    cited_indices = _unique_ints(CITATION.findall(stripped))
     invalid_citations = tuple(index for index in cited_indices if index < 1 or index > len(sources))
-    segments = _split_claim_segments(stripped) if stripped else []
-
-    abstained = (
-        not stripped
-        or stripped == NO_ANSWER
-        or (
-            not cited_indices
-            and len(segments) <= 1
-            and _ABSTENTION_PATTERN.search(lowered) is not None
+    parts = [
+        (
+            " ".join(CITATION.sub("", segment).split()),
+            _unique_ints(CITATION.findall(segment)),
         )
-    )
+        for segment in _split_claim_segments(stripped)
+    ]
+    source_texts = [_source_text(source) for source in sources]
+    abstained = not stripped or stripped == NO_ANSWER or is_refusal(stripped, question)
 
     if abstained and not invalid_citations:
         return GroundingReport(
@@ -236,15 +226,7 @@ def verify_answer(
             grounded_ratio=1.0,
         )
 
-    parts = [
-        (
-            " ".join(_CITATION_PATTERN.sub("", segment).split()),
-            _unique_ints(_CITATION_PATTERN.findall(segment)),
-        )
-        for segment in segments
-    ]
     claims = [index for index, (text, _) in enumerate(parts) if _is_claim(text)]
-    source_texts = [_source_text(source) for source in sources]
     flagged: set[int] = set()
     if detector is not None:
         flagged = _detect_unsupported(parts, claims, source_texts, question, detector)

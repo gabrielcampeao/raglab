@@ -7,7 +7,7 @@ import urllib.error
 from collections.abc import Sequence
 from typing import Any
 
-from raglab.generation import GenerationError, Transport, urllib_transport
+from raglab.generation import GenerationError, Transport, bearer, service_url, urllib_transport
 from raglab.models import SearchResult
 from raglab.reranking import Reranker
 
@@ -35,9 +35,9 @@ class CohereCompatibleReranker(Reranker):
         transport: Transport | None = None,
     ) -> None:
         self.model = model
-        self.base_url = (
+        self.base_url = service_url(
             base_url or os.environ.get("RERANK_BASE_URL") or DEFAULT_RERANK_URL
-        ).rstrip("/")
+        )
         self.api_key = api_key if api_key is not None else os.environ.get("COHERE_API_KEY")
         self.timeout = timeout
         self._transport = transport or urllib_transport
@@ -52,7 +52,7 @@ class CohereCompatibleReranker(Reranker):
         limit = k if k is not None else len(results)
         headers = {"Content-Type": "application/json"}
         if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+            headers["Authorization"] = bearer(self.api_key)
         payload: dict[str, Any] = {
             "model": self.model,
             "query": query,

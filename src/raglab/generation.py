@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Sequence
@@ -205,6 +206,29 @@ def urllib_stream_transport(
         ) from error
 
 
+def service_url(base_url: str) -> str:
+    """Return the API root without a final slash.
+
+    Error messages show this address, so a password or a key in it is refused.
+    """
+    parts = urllib.parse.urlsplit(base_url)
+    if "@" in parts.netloc or parts.query:
+        raise ValueError("The base URL cannot carry a password or a query. Use the API key instead")
+    return base_url.rstrip("/")
+
+
+def bearer(api_key: str) -> str:
+    """Return the ``Authorization`` value for a key read from a file or the environment.
+
+    A key saved with a line break makes the HTTP client raise an error that quotes the whole
+    header, so spaces around it are removed and any other bad character is refused here.
+    """
+    key = api_key.strip()
+    if not (key.isascii() and key.isprintable()):
+        raise GenerationError("The API key has a character that an HTTP header cannot carry")
+    return f"Bearer {key}"
+
+
 class OpenAICompatibleGenerator(Generator):
     """Generate answers with any OpenAI compatible chat completions API.
 
@@ -232,8 +256,8 @@ class OpenAICompatibleGenerator(Generator):
         stream_transport: StreamTransport | None = None,
     ) -> None:
         self.model = model
-        self.base_url = (base_url or os.environ.get("OPENAI_BASE_URL") or DEFAULT_BASE_URL).rstrip(
-            "/"
+        self.base_url = service_url(
+            base_url or os.environ.get("OPENAI_BASE_URL") or DEFAULT_BASE_URL
         )
         self.api_key = api_key if api_key is not None else os.environ.get("OPENAI_API_KEY")
         self.temperature = temperature
@@ -245,7 +269,7 @@ class OpenAICompatibleGenerator(Generator):
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
         if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+            headers["Authorization"] = bearer(self.api_key)
         return headers
 
     def build_payload(self, prompt: str) -> dict[str, Any]:

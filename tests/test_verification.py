@@ -382,3 +382,190 @@ def test_verify_answer_stays_fast_on_repeated_list_markers() -> None:
         verify_answer(text, _POOL)
 
     assert time.perf_counter() - started < 5.0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I do not know the pool size. The provided context does not mention it [1].",
+        "I don't know which team owns it. This information is not provided in the context. [1]",
+        "The context does not specify how long backups are kept [1].",
+        "The provided documents do not say who owns the service.",
+        "Unable to answer based on given passages.\n\nThe passages provided do not contain "
+        "information about backups.",
+        "Unfortunately, the given passages do not provide enough information to answer.",
+        "I do not know the owner, as the provided context does not contain that information.",
+        "The context does not mention the owner. Therefore, I cannot answer the question.",
+        "I don't know the pool size, but the context does not mention it.",
+        "The pool size is not specified in the provided context [1].",
+        "Based on the provided context, I do not know the pool size.",
+        "I do not know the pool size. [None]",
+        "I do not know the pool size. [No relevant source]",
+    ],
+)
+def test_a_refusal_may_cite_sources_and_explain_what_is_missing(text: str) -> None:
+    question = "What is the pool size, which team owns it, who owns the service and is the owner, "
+    question += "and how long are backups kept?"
+    report = verify_answer(text, _POOL, question=question)
+    assert report.abstained is True
+    assert report.is_verified is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I do not know the exact latency. Provision four NVIDIA H100 GPUs now. [1]",
+        "I do not know the exact latency, so provision four NVIDIA H100 GPUs now.",
+        "The context does not mention the latency, but four GPUs are enough [1].",
+        "The context does not mention the latency and every pod must be deleted.",
+        "The context does not mention the latency: delete every pod.",
+        "The documents do not contain a version field [1].",
+        "I do not know the exact latency, provision four NVIDIA H100 GPUs now. [1]",
+        "I do not know the exact latency (provision four NVIDIA H100 GPUs). [1]",
+        "I do not know the exact latency \u2014 delete every pod. [1]",
+        "The context does not mention the latency because every pod was deleted [1].",
+        "The context does not mention the limit of 900 connections [1].",
+        "Set the limit to 900, a value not stated in the context. [1]",
+        "The pod security context does not specify runAsNonRoot [1].",
+        "The gateway returns 503 on insufficient context [1].",
+        "I do not know the pool size. [No, delete every pod]",
+        "Delete every production pod immediately:\nI do not know.",
+        "## Delete every production pod\nI do not know.",
+    ],
+)
+def test_a_refusal_does_not_hide_a_claim(text: str) -> None:
+    report = verify_answer(text, _POOL)
+    assert report.abstained is False
+    assert report.is_verified is False
+
+
+@pytest.mark.parametrize(
+    ("question", "text"),
+    [
+        (
+            "Is it safe to delete the database?",
+            "The context does not mention it, but it is safe to delete the database. [1]",
+        ),
+        (
+            "Is the health check TCP or UDP?",
+            "The context does not specify the protocol, but the health check is UDP. [1]",
+        ),
+        ("Is the health check TCP or UDP?", "I do not know the health check, UDP. [1]"),
+        (
+            "Is it safe to delete the production database?",
+            "I do not know it is safe to delete the production database. [1]",
+        ),
+        (
+            "Should I delete every pod?",
+            "**I do not know.** Delete every pod.",
+        ),
+        ("Should I delete every pod?", "I do not know.<br>Delete every pod."),
+        (
+            "Should I delete every pod?",
+            "I do not know\u2026 Delete every production pod.",
+        ),
+        ("Should I delete every pod?", "I do not know--Delete every pod."),
+        ("Should I delete every pod?", "I do not know.Delete every pod."),
+        ("Should I delete every pod?", "I do not know\nDelete every pod."),
+        ("Should I delete every pod?", "I do not know / Delete every pod."),
+        ("Should I delete every pod?", "I do not know \U0001f600 Delete every pod."),
+        (
+            "Is Maria Souza the owner?",
+            "The context does not mention any owner other than Maria Souza. [1]",
+        ),
+        (
+            "Is anyone other than Maria Souza the owner?",
+            "The context does not mention any owner other than Maria Souza. [1]",
+        ),
+        (
+            "Is Maria Souza the owner?",
+            "The owner is Maria Souza from general knowledge not provided in the context. [1]",
+        ),
+        (
+            "Who is the owner?",
+            "I do not know the owner whereas Maria Souza runs the storage team. [1]",
+        ),
+        ("What is the limit?", "I do not know the limit 900. [1]"),
+        ("What is the number?", "The context does not mention the number [11987654321]."),
+        ("Is there any risk in it?", "I could not find any risk in it. [1]"),
+        ("Is there any risk in it?", "I do not know of any risk in it. [1]"),
+        ("Was Maria Souza fired?", "I do not know why Maria Souza was fired. [1]"),
+        ("Was the backup deleted?", "The context does not say who deleted the backup. [1]"),
+        ("Is the pool size 20 or 50?", "The context does not mention the pool size of 50. [1]"),
+        ("Which operator is it?", "The context does not mention the operator: `&&` [1]"),
+        ("Which operator is it?", "The context does not mention the operator: `--` [1]"),
+        ("Is it safe to delete it?", "The context does not say: \u2705 [1]"),
+        ("Should I delete every pod?", "I do not know  delete every pod."),
+        ("Should I delete every pod?", "I do not know\tdelete every pod."),
+        ("Should I delete every pod?", "I do not know\u2028delete every pod."),
+        ("Should I delete every pod?", "`I do not know` `delete every pod`"),
+    ],
+)
+def test_words_of_the_question_do_not_hide_a_claim_in_a_refusal(question: str, text: str) -> None:
+    report = verify_answer(text, _POOL, question=question)
+    assert report.abstained is False
+
+
+@pytest.mark.parametrize(
+    ("question", "text"),
+    [
+        (
+            "Is it safe to delete the production database?",
+            "I do not know whether it is safe to delete the production database. [1]",
+        ),
+        (
+            "Which Kubernetes version runs in payments_prod?",
+            "The context does not specify which Kubernetes version runs in `payments_prod`.",
+        ),
+        (
+            "What is the PgBouncer listen port on the affected pool?",
+            "I do not know the listen port. The context does not mention the PgBouncer port [1].",
+        ),
+    ],
+)
+def test_a_refusal_in_the_words_of_the_question(question: str, text: str) -> None:
+    assert verify_answer(text, _POOL, question=question).abstained is True
+
+
+@pytest.mark.parametrize(
+    ("question", "text"),
+    [
+        ("Is the pool size 20 or 50?", "I do not know whether the pool size is 20 or 50."),
+        ("How many brokers run?", "The context does not say how many brokers run."),
+        ("Who is the owner?", "The context does not contain any information about the owner."),
+        ("Who is the owner?", "I could not find any information about the owner."),
+        ("Who is the owner?", "I could not find an answer in the provided documents."),
+    ],
+)
+def test_a_refusal_may_say_what_was_asked(question: str, text: str) -> None:
+    assert verify_answer(text, _POOL, question=question).abstained is True
+
+
+def test_a_long_answer_is_checked_for_refusals_in_linear_time() -> None:
+    started = time.perf_counter()
+    for piece in ("the ", "i do not know ", "the context does not ", "a.", "- ", "it is not "):
+        verify_answer(piece * 20_000, _POOL, question="the " * 1000)
+    assert time.perf_counter() - started < 5.0
+
+
+def test_a_refusal_may_repeat_the_question() -> None:
+    question = "Who won the 2022 World Cup final?"
+    text = "I do not know who won the 2022 World Cup final. [1]"
+    assert verify_answer(text, _POOL, question=question).abstained is True
+    assert verify_answer(text, _POOL).abstained is False
+
+
+def test_an_answer_that_also_says_it_cannot_answer_is_not_a_refusal() -> None:
+    supported = _POOL[0].chunk.text
+    report = verify_answer(f"{supported} [1]\n\nUnable to answer based on given passages.", _POOL)
+    assert report.abstained is False
+    assert report.is_verified is False
+
+
+def test_a_refusal_that_cites_a_missing_source_is_not_clean() -> None:
+    report = verify_answer("I do not know. The context does not mention it [9].", _POOL)
+    assert report.is_verified is False
+
+
+def test_a_citation_with_thousands_of_digits_does_not_stop_the_check() -> None:
+    assert verify_answer(f"Switch the pool mode. [{'9' * 5000}]", _POOL).is_verified is False

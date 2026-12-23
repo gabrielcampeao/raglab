@@ -22,7 +22,7 @@
         0.4348
       ],
       "balanced_accuracy": 0.7215,
-      "ms_per_answer": 1.2
+      "ms_per_answer": 1.5
     },
     {
       "system": "KRLabsOrg/tinylettuce-ettin-17m-en",
@@ -41,7 +41,7 @@
         0.2293
       ],
       "balanced_accuracy": 0.7722,
-      "ms_per_answer": 55.7
+      "ms_per_answer": 36.9
     }
   ]
 }

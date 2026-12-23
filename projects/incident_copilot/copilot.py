@@ -12,6 +12,7 @@ from raglab import (
     DenseRetriever,
     Document,
     ExtractiveGenerator,
+    Generator,
     HashingEmbedder,
     HybridRetriever,
     RAGPipeline,
@@ -90,6 +91,8 @@ def build_incident_copilot(
     max_chars: int = 340,
     overlap: int = 1,
     top_k: int = 3,
+    generator: Generator | None = None,
+    max_context_tokens: int = 260,
 ) -> RAGPipeline:
     if backend == "qdrant":
         from raglab.integrations.qdrant import QdrantVectorStore
@@ -105,7 +108,8 @@ def build_incident_copilot(
         raise ValueError(f"Unsupported backend '{backend}'. Choose 'memory' or 'qdrant'")
     pipeline = RAGPipeline(
         retriever=retriever,
-        generator=ExtractiveGenerator(
+        generator=generator
+        or ExtractiveGenerator(
             max_sentences=2,
             min_shared_terms=2,
             min_overlap_ratio=0.34,
@@ -113,7 +117,7 @@ def build_incident_copilot(
         reranker=CrossTermReranker(),
         candidate_pool=16,
         mmr_lambda=0.65,
-        max_context_tokens=260,
+        max_context_tokens=max_context_tokens,
         markdown_aware=True,
         max_chars=max_chars,
         overlap=overlap,

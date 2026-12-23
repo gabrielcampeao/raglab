@@ -71,6 +71,15 @@ class EndToEndReport:
     answer_accuracy: float | None = None
 
 
+def wilson_interval(hits: int, total: int) -> tuple[float, float]:
+    """Return the 95% interval of a rate, reliable even with few questions."""
+    z = 1.96
+    rate, scale = hits / total, 1 + z * z / total
+    middle = rate + z * z / (2 * total)
+    margin = z * math.sqrt(rate * (1 - rate) / total + z * z / (4 * total * total))
+    return max(0.0, middle - margin) / scale, min(scale, middle + margin) / scale
+
+
 def _accepts_filters(retrieve: RetrieveFunction) -> bool:
     try:
         parameters = inspect.signature(retrieve).parameters
