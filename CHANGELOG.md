@@ -4,6 +4,18 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ## [Unreleased]
 
+## [2.0.0] December 22, 2026
+
+Version 1.0 could show that an answer came from the documents. Give this one questions with known answers and it also counts how many it gets right, and names the step to fix for each one it gets wrong. The search and the answer check now have results on public data (SciFact, NFCorpus, RAGTruth).
+
+### Before you upgrade
+
+1. **You use `is_verified`.** One unsupported claim is now enough to make it false. Before, half of the claims could be wrong. Expect fewer verified answers. To keep the old rule, compare `grounded_ratio >= 0.5`, or pass `min_grounded_ratio=0.5` to `CorrectiveRAG`.
+2. **You call `ingest` again with an id that exists.** The new text replaces the old one. Before, both stayed searchable.
+3. **You load a folder.** Files inside hidden folders are skipped, and a file that is not UTF 8 stops the load with its name.
+4. **You load labeled questions from JSON.** `answerable` has to be `true` or `false`, and an answerable question needs its relevant sources.
+5. **You run `raglab serve`.** `k` goes from 1 to 50, a failure of the language model returns 502, and an unexpected error returns 500.
+
 ### Added
 
 * `raglab diagnose` and `diagnose()` answer your labeled questions and say which step lost each wrong answer: the documents, the search, the passages sent to the model or the model itself. The report also shows what people would see if only verified answers were shown.
@@ -26,7 +38,6 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 * `DenseRetriever` indexes incrementally when its embedder is stateless. Each ingest or removal embeds only text it has not seen, deletes departed chunks with the new optional `VectorStore.remove`, and adds the new ones, instead of re-embedding and rewriting the whole corpus. With `bge-small-en-v1.5` on 1,000 SciFact abstracts, adding one document dropped from 140 s to 0.05 s and removing one from 140 s to 0.01 s, and with a paid embedding API the cost of a write drops from the whole corpus to the new text. `InMemoryVectorStore`, `QdrantVectorStore`, `PgVectorStore` and `ChromaVectorStore` implement `remove`; `HNSWVectorStore` is rebuilt from cached vectors. Pass `reuse_embeddings=False` for the old behavior.
 * Every exported class and function has a docstring, and a test keeps it that way.
 * A test compiles every Python snippet in the README and the docs.
-
 * `RAGPipeline.remove(document_ids)` drops every chunk of the given documents, reindexes and clears the semantic cache. It returns the number of chunks removed.
 * `HNSWVectorStore.save(path)` and `HNSWVectorStore.load(path)` persist the graph as validated JSON. Saving is atomic, and a loaded store returns the same results as the original and keeps accepting new vectors.
 * `RAGPipeline.save_index(path)` and `RAGPipeline.load_index(path)` store the chunked corpus as validated JSON, so a restart skips reading and chunking the sources again. A bad file raises the new `IndexFileError`, a `ValueError`, and leaves the pipeline untouched.
@@ -35,7 +46,7 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
-* `GroundingReport.is_verified` requires every claim to be supported. Half was enough before, so an invented sentence passed next to a true one. `CorrectiveRAG` follows the same rule by default. The default check also rejects good answers that paraphrase, so with a language model give the pipeline a detector, or pass `min_grounded_ratio=0.5` for the old threshold.
+* `GroundingReport.is_verified` requires every claim to be supported. Half was enough before, so an invented sentence passed next to a true one. `CorrectiveRAG` follows the same rule by default. The default check also rejects good answers that paraphrase, so with a language model give the pipeline a detector. The report keeps `grounded_ratio` for code that needs the old threshold, and `CorrectiveRAG` takes `min_grounded_ratio=0.5`.
 * The README reports right answers and correct refusals instead of "Verified E2E", which stayed near 1.0 because the extractive generator copies its sentences from the sources.
 * `load_directory` skips files inside hidden folders such as `.git` or `.cache` while still loading dotfiles placed in visible folders, and a file that is not valid UTF 8 now raises a `ValueError` naming that file instead of a bare decode error.
 
