@@ -9,39 +9,16 @@ from dataclasses import dataclass
 
 from raglab.generation import NO_ANSWER
 from raglab.models import SearchResult
+from raglab.refusal import is_refusal
 from raglab.text import tokenize
 
-_CITATION_PATTERN = re.compile(r"\[(\d+)\]")
+_CITATION_PATTERN = re.compile(r"\[(\d{1,9})\]")
 _SEGMENT_SPLIT = re.compile(r"(?<=[.!?])\s+(?!\[)|(?<=\])\s+(?!\[)|\n+")
 _BULLET = re.compile(r"(?m)^[ \t]*[-*\u2022][ \t]+")
 _ORDERED_MARKER = re.compile(r"(?<![^\s*_])(\d{1,2})[.)][ \t]+(?!\[)")
 _HEADING = re.compile(r"#{1,6}\s")
 _NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)*")
 _WHOLE_NUMBER = re.compile(r"^(\d+)\.0+$")
-_EMPTY_CITATION = re.compile(r"\[(?:none|no\s+(?:\w+\s+)?sources?)\]")
-_GIVEN = r"(?:provided|given|supplied|retrieved)"
-_SOURCES = (
-    rf"(?:{_GIVEN}\s+(?:context|passages?|documents?|sources?|information|text)"
-    rf"|(?:context|passages?)(?:\s+{_GIVEN})?)"
-)
-_MISSING_PATTERN = re.compile(
-    r"(?:i|we)\s+(?:do\s+not|don't)\s+know\b"
-    r"|(?:(?:i\s+am|we\s+are|i'm|we're)\s+)?unable\s+to\s+answer\b"
-    r"|(?:i|we)\s+(?:cannot|can't)\s+answer\b"
-    r"|(?:i|we)\s+could\s+not\s+find\b"
-    r"|insufficient\s+(?:context|information)\b"
-    rf"|(?:the|these)\s+{_SOURCES}\s+(?:do\s+not|does\s+not|don't|doesn't)\s+(?:\w+ly\s+)?"
-    r"(?:contain|mention|provide|specify|include|state|say|give|address|cover|describe|explain)\b"
-    r"|(?:it|this|that|the)\b.*\bnot\s+(?:\w+ly\s+)?(?:contained|mentioned|provided|specified"
-    rf"|included|stated|given|available|found|covered)\s+in\s+(?:the|these)\s+{_SOURCES}$"
-)
-_LEAD_IN = re.compile(rf"based\s+on\s+(?:the|these)\s+{_SOURCES}$")
-_CLAUSE_SPLIT = re.compile(
-    r"[,;:()\[\]\u2013\u2014]|\s-+\s"
-    r"|\b(?:and|but|so|as|because|since|which|if|unless|until|therefore|thus|hence|however|instead"
-    r"|although|though|while|yet|then|except|only|unfortunately|sorry)\b"
-)
-_ASKED_WHICH = re.compile(r"\b(know|say|state|specify|mention|explain)\s+which\b")
 
 
 @dataclass(frozen=True)
@@ -88,12 +65,7 @@ class GroundingDetector(ABC):
 
 
 def _unique_ints(values: list[str]) -> tuple[int, ...]:
-    seen: list[int] = []
-    for raw in values:
-        number = int(raw)
-        if number not in seen:
-            seen.append(number)
-    return tuple(seen)
+    return tuple(dict.fromkeys(int(value) for value in values))
 
 
 def _numbers(text: str) -> set[str]:
@@ -107,17 +79,6 @@ def _source_text(result: SearchResult) -> str:
 
 def _cited_texts(source_texts: Sequence[str], cited: tuple[int, ...]) -> list[str]:
     return [text for index, text in enumerate(source_texts, start=1) if not cited or index in cited]
-
-
-def _is_refusal(text: str, question_terms: set[str]) -> bool:
-    plain = _EMPTY_CITATION.sub("", text.lower().replace("\u2019", "'"))
-    plain = _ASKED_WHICH.sub(r"\1 what", plain)
-    clauses = [clause.strip(" .!?*_#") for clause in _CLAUSE_SPLIT.split(plain)]
-    missing = [_MISSING_PATTERN.match(clause) is not None for clause in clauses]
-    return any(missing) and all(
-        is_missing or _LEAD_IN.match(clause) or question_terms.issuperset(tokenize(clause))
-        for clause, is_missing in zip(clauses, missing, strict=True)
-    )
 
 
 def _is_claim(text: str) -> bool:
@@ -232,9 +193,9 @@ def verify_answer(
     introduce a list are not counted. This does not measure meaning. Pass a detector to
     replace the word and number check with a model that does.
 
-    An answer is a refusal when every sentence says that the sources lack something, with or
-    without citations. Such a sentence may repeat the question, but any other statement or
-    number in it makes the answer one to check.
+    An answer is a refusal when every clause says that the sources lack something, with or
+    without citations. Such a clause may repeat words of the question. Any other word in it
+    makes the answer one to check, so pass the question to recognize more refusals.
 
     Args:
         answer_text: Generated answer.
@@ -254,17 +215,7 @@ def verify_answer(
         for segment in _split_claim_segments(stripped)
     ]
     source_texts = [_source_text(source) for source in sources]
-    question_terms = set(tokenize(question))
-    abstained = (
-        not stripped
-        or stripped == NO_ANSWER
-        or (
-            bool(parts)
-            and all(_is_refusal(text, question_terms) for text, _ in parts)
-            and _numbers(" ".join(text for text, _ in parts))
-            <= _numbers("\n".join([question, *source_texts]))
-        )
-    )
+    abstained = not stripped or stripped == NO_ANSWER or is_refusal(stripped, question)
 
     if abstained and not invalid_citations:
         return GroundingReport(

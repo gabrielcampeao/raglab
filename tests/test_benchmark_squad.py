@@ -56,13 +56,15 @@ def test_scores_separate_refusals_from_unsupported_answers(tmp_path: Path) -> No
         score(answerable, "I do not know."),
         score(unanswerable, "The provided context does not mention it."),
         score(unanswerable, "The castle was built in 1492 [1]."),
+        score(unanswerable, "I do not know. The text is about a duke."),
     ]
     summary = summarize(rows)
 
     assert {name: (group["hits"], group["total"]) for name, group in summary.items()} == {
         "right answers": (1, 2),
-        "refused by mistake": (1, 2),
-        "refused: no answer in the text": (1, 2),
+        "declined by mistake": (1, 2),
+        "declined: no answer in the text": (2, 3),
+        "refusals the check recognizes": (2, 3),
         "words and numbers: right answers rejected": (0, 1),
         "words and numbers: unsupported answers caught": (1, 1),
     }

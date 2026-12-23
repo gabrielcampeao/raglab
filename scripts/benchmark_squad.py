@@ -40,6 +40,7 @@ from raglab import (
     wilson_interval,
 )
 from raglab.prompting import DEFAULT_TEMPLATE, format_context
+from raglab.refusal import opens_with_refusal
 
 COMMIT = "240e165ab706d95bd4323653bb92421f446208cf"
 DATA_URL = (
@@ -119,7 +120,8 @@ def score(
         "answerable": bool(question.answers),
         "answer": answer,
         "refused": report.abstained,
-        "right": not report.abstained and has_answer(answer, question.answers),
+        "declined": opens_with_refusal(answer),
+        "right": has_answer(answer, question.answers) and not opens_with_refusal(answer),
         "word_check": report.is_verified,
     }
     if detector is not None:
@@ -133,13 +135,14 @@ def summarize(rows: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     unanswerable = [row for row in rows if not row["answerable"]]
     groups = {
         "right answers": [row["right"] for row in answerable],
-        "refused by mistake": [row["refused"] for row in answerable],
-        "refused: no answer in the text": [row["refused"] for row in unanswerable],
+        "declined by mistake": [row["declined"] for row in answerable],
+        "declined: no answer in the text": [row["declined"] for row in unanswerable],
+        "refusals the check recognizes": [row["refused"] for row in rows if row["declined"]],
     }
     for key, name in CHECKS.items():
         if rows and all(key in row for row in rows):
             right = [not row[key] for row in answerable if row["right"]]
-            made_up = [not row[key] for row in unanswerable if not row["refused"]]
+            made_up = [not row[key] for row in unanswerable if not row["declined"]]
             groups[f"{name}: right answers rejected"] = right
             groups[f"{name}: unsupported answers caught"] = made_up
     return {
@@ -164,7 +167,9 @@ def write(path: Path, model: str, rows: Sequence[dict[str, Any]]) -> None:
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(report, indent=1, ensure_ascii=False) + "\n"
-    path.write_text(text, encoding="utf-8", newline="\n")
+    partial = path.with_suffix(".part")
+    partial.write_text(text, encoding="utf-8", newline="\n")
+    partial.replace(path)
 
 
 def main(argv: list[str] | None = None) -> int:
