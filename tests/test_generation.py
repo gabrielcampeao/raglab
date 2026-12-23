@@ -242,3 +242,12 @@ def test_an_api_key_that_cannot_be_sent_is_not_printed() -> None:
     with pytest.raises(GenerationError) as caught:
         generator.generate("q", "p", [])
     assert "sk-test" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "url", ["https://ana:secret@llm.example/v1", "https://llm.example/v1?key=secret"]
+)
+def test_a_base_url_with_a_secret_is_refused_without_printing_it(url: str) -> None:
+    with pytest.raises(ValueError, match="base URL") as caught:
+        OpenAICompatibleGenerator("m", base_url=url)
+    assert "secret" not in str(caught.value)

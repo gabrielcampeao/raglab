@@ -41,7 +41,7 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
-* An API key with a line break at the end, common in files saved on Windows, no longer appears in the error message. Spaces around the key are removed.
+* An API key with a line break at the end, common in files saved on Windows, no longer appears in the error message. Spaces around the key are removed. A base URL with a password or a query is refused for the same reason.
 * `verify_answer` recognizes a refusal that cites sources or repeats the question, and no longer fails on a citation with thousands of digits. A refusal is shown as verified, so every word of it has to come from a fixed list or from the question.
 * `raglab ask` no longer lists its matches under "Sources" when it refuses to answer. They now appear as the closest documents, with a note that none of them answers the question.
 * Install hints name the missing library instead of `raglab`. The package called `raglab` on PyPI is an unrelated project, so the old hint installed someone else's code.

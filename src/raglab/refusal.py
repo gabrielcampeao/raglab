@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Set
 
 from raglab.text import normalize_token
 
-_NOTE = re.compile(r"\[(?:\d+|none|no\s+(?:\w+\s+)?sources?)\]")
+CITATION = re.compile(r"\[(\d{1,9})\]")
+_NOTE = re.compile(rf"{CITATION.pattern}|\[(?:none|no\s+(?:\w+\s+)?sources?)\]")
+_SYMBOL = re.compile(
+    r"[^\w\s.,;:!?()\[\]*#\"'`\u2013\u2014\u2022\u2026\u201c\u201d-]|([\"'`])[^\w\s]+\1"
+)
 _QUOTED_WORD = re.compile(r"([\"'`])(\w+(?:[./-]\w+)*)\1")
 _TOKEN = re.compile(r"\w+(?:['./-]\w+)*|[^\w ]| {2,}")
 _GIVEN = r"(?:provided|given|supplied|retrieved)"
@@ -17,11 +21,13 @@ _SOURCES = (
 )
 _SAY = r"(?:contain|mention|provide|specify|include|state|say|give|address|cover|describe|explain)"
 _SAID = r"(?:contained|mentioned|provided|specified|included|stated|given|available|found|covered)"
+_DETAIL = r"(?:specific |exact )?(?:information|details?|answers?)\b"
+_ANY_DETAIL = re.compile(rf"\bany (?={_DETAIL})")
 _MISSING = re.compile(
     r"(?:i|we) (?:do not|don't) know\b"
     r"|(?:(?:i am|we are|i'm|we're) )?unable to answer\b"
     r"|(?:i|we) (?:cannot|can't) answer\b"
-    r"|(?:i|we) could not find\b"
+    rf"|(?:i|we) could not find (?=(?:an? |the |any )?{_DETAIL})"
     r"|insufficient (?:context|information)\b"
     rf"|(?:the|these) {_SOURCES} (?:do not|does not|don't|doesn't) (?:\w+ly )?{_SAY}\b"
 )
@@ -47,10 +53,10 @@ _VERBS = _words(
     "may might must"
 )
 _EXCEPTIONS = _words(
-    "no not never other than except besides beyond apart aside only just unless until"
+    "any no not never other than except besides beyond apart aside only just unless until"
 )
 _NEUTRAL = _words(
-    "a an the this that these it its their our your any of in on to for from about regarding or by "
+    "a an the this that these it its their our your of in on to for from about regarding or by "
     "with based provided given supplied retrieved context passage passages document documents "
     "source sources information text answer question enough sufficient specific exact detail "
     "details"
@@ -88,23 +94,32 @@ def is_refusal(answer: str, question: str) -> bool:
     """Return ``True`` when every clause of the answer says that something is missing.
 
     A refusal is shown as verified, so it must not carry a claim. Each clause has to start
-    with a known way to say that the answer is not there. Its other words must come from the
-    question or from a short list of neutral words, and it cannot name an exception, as in
-    "any owner other than Maria". When in doubt the answer is not a refusal and gets checked.
+    with a known English way to say that the answer is not there. Its other words must come
+    from the question or from a short list of neutral words. It cannot name an exception, as
+    in "any owner other than Maria", report that nothing was found, as in "any risk", or take
+    for granted what was asked, as in "why Maria was fired". When in doubt the answer is not
+    a refusal and gets checked.
     """
-    words = {word for clause in _clauses(question.lower()) for word in clause}
-    asked = _NEUTRAL | {normalize_token(word) for word in words - _EXCEPTIONS - _VERBS}
+    if _SYMBOL.search(_NOTE.sub("", answer)):
+        return False
+    words = {normalize_token(word) for word in set(_TOKEN.findall(question.lower())) - _EXCEPTIONS}
+    asked = _NEUTRAL | (words - _VERBS)
+    named = {word for word in asked if not any(letter.isdigit() for letter in word)}
     declined = False
     for clause in _read(answer):
-        text = " ".join(clause)
+        text = _ANY_DETAIL.sub("", " ".join(clause))
         missing, not_there = _MISSING.match(text), _NOT_THERE.fullmatch(text)
         if missing:
             rest = text[missing.end() :].split()
-            allowed = asked | _VERBS | _ASKS if rest and rest[0] in _ASKS else asked
         elif not_there:
-            rest, allowed = not_there[1].split(), asked
+            rest = not_there[1].split()
         else:
             return False
+        allowed: Set[str] = named
+        if missing and rest and rest[0] in ("if", "whether"):
+            rest, allowed = rest[1:], asked | _VERBS
+        elif missing and rest and rest[0] in _ASKS & words:
+            allowed = asked | _VERBS
         if not all(word in allowed or normalize_token(word) in allowed for word in rest):
             return False
         declined = True

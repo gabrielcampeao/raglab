@@ -9,10 +9,9 @@ from dataclasses import dataclass
 
 from raglab.generation import NO_ANSWER
 from raglab.models import SearchResult
-from raglab.refusal import is_refusal
+from raglab.refusal import CITATION, is_refusal
 from raglab.text import tokenize
 
-_CITATION_PATTERN = re.compile(r"\[(\d{1,9})\]")
 _SEGMENT_SPLIT = re.compile(r"(?<=[.!?])\s+(?!\[)|(?<=\])\s+(?!\[)|\n+")
 _BULLET = re.compile(r"(?m)^[ \t]*[-*\u2022][ \t]+")
 _ORDERED_MARKER = re.compile(r"(?<![^\s*_])(\d{1,2})[.)][ \t]+(?!\[)")
@@ -205,12 +204,12 @@ def verify_answer(
         detector: Optional :class:`GroundingDetector` that judges the claims.
     """
     stripped = answer_text.strip()
-    cited_indices = _unique_ints(_CITATION_PATTERN.findall(stripped))
+    cited_indices = _unique_ints(CITATION.findall(stripped))
     invalid_citations = tuple(index for index in cited_indices if index < 1 or index > len(sources))
     parts = [
         (
-            " ".join(_CITATION_PATTERN.sub("", segment).split()),
-            _unique_ints(_CITATION_PATTERN.findall(segment)),
+            " ".join(CITATION.sub("", segment).split()),
+            _unique_ints(CITATION.findall(segment)),
         )
         for segment in _split_claim_segments(stripped)
     ]

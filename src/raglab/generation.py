@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Sequence
@@ -205,6 +206,17 @@ def urllib_stream_transport(
         ) from error
 
 
+def service_url(base_url: str) -> str:
+    """Return the API root without a final slash.
+
+    Error messages show this address, so a password or a key in it is refused.
+    """
+    parts = urllib.parse.urlsplit(base_url)
+    if "@" in parts.netloc or parts.query:
+        raise ValueError("The base URL cannot carry a password or a query. Use the API key instead")
+    return base_url.rstrip("/")
+
+
 def bearer(api_key: str) -> str:
     """Return the ``Authorization`` value for a key read from a file or the environment.
 
@@ -244,8 +256,8 @@ class OpenAICompatibleGenerator(Generator):
         stream_transport: StreamTransport | None = None,
     ) -> None:
         self.model = model
-        self.base_url = (base_url or os.environ.get("OPENAI_BASE_URL") or DEFAULT_BASE_URL).rstrip(
-            "/"
+        self.base_url = service_url(
+            base_url or os.environ.get("OPENAI_BASE_URL") or DEFAULT_BASE_URL
         )
         self.api_key = api_key if api_key is not None else os.environ.get("OPENAI_API_KEY")
         self.temperature = temperature

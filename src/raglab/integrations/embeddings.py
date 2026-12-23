@@ -8,7 +8,14 @@ from collections.abc import Sequence
 from typing import Any
 
 from raglab.embeddings import Embedder
-from raglab.generation import DEFAULT_BASE_URL, GenerationError, Transport, bearer, urllib_transport
+from raglab.generation import (
+    DEFAULT_BASE_URL,
+    GenerationError,
+    Transport,
+    bearer,
+    service_url,
+    urllib_transport,
+)
 from raglab.vectormath import Vector
 
 DEFAULT_OLLAMA_URL = "http://localhost:11434"
@@ -37,8 +44,8 @@ class OpenAIEmbedder(Embedder):
         transport: Transport | None = None,
     ) -> None:
         self.model = model
-        self.base_url = (base_url or os.environ.get("OPENAI_BASE_URL") or DEFAULT_BASE_URL).rstrip(
-            "/"
+        self.base_url = service_url(
+            base_url or os.environ.get("OPENAI_BASE_URL") or DEFAULT_BASE_URL
         )
         self.api_key = api_key if api_key is not None else os.environ.get("OPENAI_API_KEY")
         self.dimensions = dimensions
@@ -85,9 +92,7 @@ class OllamaEmbedder(Embedder):
         transport: Transport | None = None,
     ) -> None:
         self.model = model
-        self.base_url = (base_url or os.environ.get("OLLAMA_HOST") or DEFAULT_OLLAMA_URL).rstrip(
-            "/"
-        )
+        self.base_url = service_url(base_url or os.environ.get("OLLAMA_HOST") or DEFAULT_OLLAMA_URL)
         self.timeout = timeout
         self._transport = transport or urllib_transport
 

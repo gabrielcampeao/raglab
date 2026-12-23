@@ -486,6 +486,15 @@ def test_a_refusal_does_not_hide_a_claim(text: str) -> None:
             "I do not know the owner whereas Maria Souza runs the storage team. [1]",
         ),
         ("What is the limit?", "I do not know the limit 900. [1]"),
+        ("What is the number?", "The context does not mention the number [11987654321]."),
+        ("Is there any risk in it?", "I could not find any risk in it. [1]"),
+        ("Is there any risk in it?", "I do not know of any risk in it. [1]"),
+        ("Was Maria Souza fired?", "I do not know why Maria Souza was fired. [1]"),
+        ("Was the backup deleted?", "The context does not say who deleted the backup. [1]"),
+        ("Is the pool size 20 or 50?", "The context does not mention the pool size of 50. [1]"),
+        ("Which operator is it?", "The context does not mention the operator: `&&` [1]"),
+        ("Which operator is it?", "The context does not mention the operator: `--` [1]"),
+        ("Is it safe to delete it?", "The context does not say: \u2705 [1]"),
         ("Should I delete every pod?", "I do not know  delete every pod."),
         ("Should I delete every pod?", "I do not know\tdelete every pod."),
         ("Should I delete every pod?", "I do not know\u2028delete every pod."),
@@ -515,6 +524,20 @@ def test_words_of_the_question_do_not_hide_a_claim_in_a_refusal(question: str, t
     ],
 )
 def test_a_refusal_in_the_words_of_the_question(question: str, text: str) -> None:
+    assert verify_answer(text, _POOL, question=question).abstained is True
+
+
+@pytest.mark.parametrize(
+    ("question", "text"),
+    [
+        ("Is the pool size 20 or 50?", "I do not know whether the pool size is 20 or 50."),
+        ("How many brokers run?", "The context does not say how many brokers run."),
+        ("Who is the owner?", "The context does not contain any information about the owner."),
+        ("Who is the owner?", "I could not find any information about the owner."),
+        ("Who is the owner?", "I could not find an answer in the provided documents."),
+    ],
+)
+def test_a_refusal_may_say_what_was_asked(question: str, text: str) -> None:
     assert verify_answer(text, _POOL, question=question).abstained is True
 
 
