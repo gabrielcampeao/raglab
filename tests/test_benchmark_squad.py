@@ -103,6 +103,9 @@ def test_a_second_run_asks_only_what_is_missing(
     assert TEXT not in output.read_text(encoding="utf-8")
     with pytest.raises(SystemExit):
         benchmark_squad.main([*command, "--model", "other"])
+    with pytest.raises(SystemExit):
+        benchmark_squad.main([*command[:-1], "1"])
+    assert len(json.loads(output.read_text(encoding="utf-8"))["answers"]) == 4
 
 
 def test_new_questions_need_a_model(tmp_path: Path) -> None:

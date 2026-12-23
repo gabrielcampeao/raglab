@@ -198,6 +198,8 @@ def main(argv: list[str] | None = None) -> int:
 
     generator = OpenAICompatibleGenerator(model, base_url=args.base_url, timeout=args.timeout)
     questions = draw(load(download(args.cache)), args.size)
+    if not answers.keys() <= {question.id for question in questions}:
+        parser.error(f"{args.json} holds answers to other questions. Use a larger --size")
     missing = [question for question in questions if question.id not in answers]
     if missing and not args.model:
         parser.error("--model is required to answer new questions")
