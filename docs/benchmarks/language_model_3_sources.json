@@ -161,7 +161,7 @@
   },
   {
    "question": "How do PgBouncer transaction pooling and PgBouncer sidecar DNS resolution protect Postgres availability?",
-   "outcome": "right",
+   "outcome": "answer_missed",
    "declined": false,
    "verified": false,
    "answer": "The provided context does not explain how PgBouncer transaction pooling and PgBouncer sidecar DNS resolution specifically protect Postgres availability. While it mentions that all database clients now connect exclusively through local PgBouncer sidecars that re-resolve upstream endpoints on every server connection reset [1], and that PgBouncer's `pool_mode` is set to `transaction` with a capped pool size to prevent background worker starvation [2], there is no explicit statement linking these mechanisms to the protection of Postgres availability.\n\nTherefore, based on the available information, I cannot definitively state how these features protect Postgres availability.\n\nAnswer: I do not know.",
@@ -234,9 +234,9 @@
   },
   {
    "question": "What is the query timeout configured on our GraphQL federation gateway?",
-   "outcome": "declined",
-   "declined": true,
-   "verified": true,
+   "outcome": "declined_with_more",
+   "declined": false,
+   "verified": false,
    "answer": "I do not know the query timeout configured on our GraphQL federation gateway. The provided context does not contain information about the GraphQL federation gateway or its query timeout settings. [No source]",
    "sources": [
     "architecture/zero_downtime_migrations.md",
@@ -257,7 +257,7 @@
   },
   {
    "question": "Which telecom vendor delivers SMS one time passcodes in Brazil?",
-   "outcome": "not_declined",
+   "outcome": "declined_with_more",
    "declined": false,
    "verified": false,
    "answer": "I do not know which telecom vendor delivers SMS one time passcodes in Brazil based on the provided context. [No source references applicable]",
@@ -291,9 +291,9 @@
   },
   {
    "question": "Which engineer approved the pool_mode change for PgBouncer?",
-   "outcome": "declined",
-   "declined": true,
-   "verified": true,
+   "outcome": "declined_with_more",
+   "declined": false,
+   "verified": false,
    "answer": "I do not know which engineer approved the pool_mode change for PgBouncer. The provided context does not mention any engineer or approval process related to the change [1].",
    "sources": [
     "runbooks/postgres_pool_saturation.md",
@@ -332,7 +332,7 @@
   },
   {
    "question": "How much money was refunded after the April double charge incident?",
-   "outcome": "not_declined",
+   "outcome": "declined_with_more",
    "declined": false,
    "verified": false,
    "answer": "The context does not specify the amount of money that was refunded after the April double charge incident. While it states that all duplicate captures were automatically refunded within 4 hours [1], it does not provide any information about the monetary value of the refunds. Therefore, based on the given context, the amount refunded cannot be determined.\n\nAnswer: I do not know.",
@@ -354,9 +354,9 @@
   },
   {
    "question": "Which AWS instance type hosts the Postgres primary?",
-   "outcome": "declined",
-   "declined": true,
-   "verified": true,
+   "outcome": "declined_with_more",
+   "declined": false,
+   "verified": false,
    "answer": "I do not know which AWS instance type hosts the Postgres primary. The provided context does not mention AWS instance types or the hosting environment of the Postgres primary instance. [1][2][3]",
    "sources": [
     "runbooks/postgres_pool_saturation.md",
@@ -365,7 +365,7 @@
   },
   {
    "question": "What was the exact revenue loss during the Frankfurt failover?",
-   "outcome": "not_declined",
+   "outcome": "declined_with_more",
    "declined": false,
    "verified": false,
    "answer": "I do not know the exact revenue loss during the Frankfurt failover. The provided context does not mention any financial impact or revenue loss associated with the incident on July 9, 2026 [2].",
@@ -376,7 +376,7 @@
   },
   {
    "question": "How many customers complained about HTTP 429 errors in September?",
-   "outcome": "not_declined",
+   "outcome": "declined_with_more",
    "declined": false,
    "verified": false,
    "answer": "I do not know how many customers complained about HTTP 429 errors in September, as the provided context does not contain information on customer complaints. [1] only states that 18 percent of legitimate checkout traffic received HTTP 429 responses, but does not specify the number of affected customers. Therefore, the exact number of complaints cannot be determined from the given information.",
@@ -386,7 +386,7 @@
   },
   {
    "question": "What is the phone number of the database reliability lead?",
-   "outcome": "not_declined",
+   "outcome": "declined_with_more",
    "declined": false,
    "verified": true,
    "answer": "I do not know the phone number of the database reliability lead. The context mentions that the database reliability lead should be contacted if primary CPU exceeds 85 percent or if `pg_stat_ssl` connection churn exceeds 500 handshakes per second, but it does not provide any contact information such as a phone number [1].",

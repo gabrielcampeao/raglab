@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from raglab.evaluation import EvalCase, _contains_facts, wilson_interval
 from raglab.generation import GenerationError
+from raglab.models import SearchResult
 from raglab.prompting import format_context
+from raglab.refusal import opens_with_refusal
 
 if TYPE_CHECKING:
     from raglab.pipeline import RAGPipeline
@@ -17,32 +18,43 @@ if TYPE_CHECKING:
 Outcome = Literal[
     "right",
     "not_in_documents",
+    "filtered_out",
     "document_missed",
     "passage_missed",
     "answer_missed",
     "not_judged",
     "declined",
-    "not_declined",
+    "declined_with_more",
+    "answered_anyway",
     "failed",
 ]
 
 _LABELS: dict[Outcome, str] = {
     "right": "right",
     "not_in_documents": "wrong: the listed documents do not contain the fact",
+    "filtered_out": "wrong: the injection filter removed the passage",
     "document_missed": "wrong: the search missed the document",
     "passage_missed": "wrong: the search found the document but not the passage",
     "answer_missed": "wrong: the generator had the fact and missed it",
     "not_judged": "not judged: the case lists no expected facts",
     "declined": "declined",
-    "not_declined": "not a plain refusal",
+    "declined_with_more": "declined and then said more",
+    "answered_anyway": "wrong: answered anyway",
     "failed": "failed: the generator returned an error",
 }
 
 _FIXES: dict[Outcome, str] = {
     "not_in_documents": "Add the missing page, or correct the expected facts of these questions.",
+    "filtered_out": "Read the passage. If it is safe, reword the part that looks like an order.",
     "document_missed": "Try a neural embedder, and check the filters of these questions.",
     "passage_missed": "Send more passages, raise the token limit, or split along headings.",
     "answer_missed": "The search did its part. Try another language model or prompt.",
+}
+
+
+_READ: dict[Outcome, str] = {
+    "answered_anyway": "The documents do not answer these, and the program did:",
+    "declined_with_more": "Read what these added after declining:",
 }
 
 
@@ -90,7 +102,7 @@ class Diagnosis:
     def summary(self) -> str:
         """Return the diagnosis as plain text."""
         lines = [f"{len(self.cases)} questions", ""]
-        traps: tuple[Outcome, ...] = ("declined", "not_declined")
+        traps: tuple[Outcome, ...] = ("declined", "declined_with_more", "answered_anyway")
         answerable = [outcome for outcome in _LABELS if outcome not in traps]
         for title, outcomes in (
             ("The documents answer", answerable),
@@ -122,9 +134,9 @@ class Diagnosis:
                 f"  {_FIXES[self.fix_first]}",
             ]
             lines += self._questions(self.fix_first)
-        if self.count("not_declined"):
-            lines += ["", "Read these. The documents do not answer them, and the reply may:"]
-            lines += self._questions("not_declined")
+        for outcome, title in _READ.items():
+            if self.count(outcome):
+                lines += ["", title, *self._questions(outcome)]
         return "\n".join(lines)
 
     def _questions(self, outcome: Outcome) -> list[str]:
@@ -135,23 +147,34 @@ def _split(cases: list[CaseDiagnosis]) -> str:
     right = sum(case.outcome == "right" for case in cases)
     declined = sum(case.declined for case in cases)
     unclear = sum(
-        case.outcome in ("not_declined", "not_judged") and not case.declined for case in cases
+        case.outcome in ("declined_with_more", "not_judged") and not case.declined for case in cases
     )
     wrong = len(cases) - right - declined - unclear
     return f"{right} right, {wrong} wrong, {declined} refusals, {unclear} to read"
 
 
+def _holds(results: Iterable[SearchResult], names: Iterable[str], fact: str) -> bool:
+    return _contains_facts(
+        format_context([result for result in results if result.chunk.source in names]), [fact]
+    )
+
+
 def _where_lost(
-    case: EvalCase, context: str, sources: set[str], texts: Mapping[str, str]
+    case: EvalCase,
+    received: Sequence[SearchResult],
+    indexed: Sequence[SearchResult],
+    allowed: Sequence[SearchResult],
 ) -> Outcome:
+    found = {result.chunk.source for result in received}
     lost: set[Outcome] = set()
     for fact in case.expected_facts:
-        if _contains_facts(context, [fact]):
+        if _holds(received, case.relevant_sources, fact):
             continue
-        holders = {name for name in case.relevant_sources if _contains_facts(texts[name], [fact])}
-        if not holders:
+        if not _holds(indexed, case.relevant_sources, fact):
             lost.add("not_in_documents")
-        elif holders & sources:
+        elif not _holds(allowed, case.relevant_sources, fact):
+            lost.add("filtered_out")
+        elif any(name in found and _holds(allowed, [name], fact) for name in case.relevant_sources):
             lost.add("passage_missed")
         else:
             lost.add("document_missed")
@@ -162,45 +185,60 @@ def diagnose(pipeline: RAGPipeline, cases: Iterable[EvalCase]) -> Diagnosis:
     """Answer every case and find which step lost each answer that is wrong.
 
     A right answer contains every expected fact. When one is missing, the facts are looked up
-    in the relevant documents and in the passages the generator received. That tells a page
-    nobody wrote from a search that missed it and from a generator that ignored it.
+    in the relevant documents and in the passages the generator received from them. That tells
+    a page nobody wrote from a search that missed it and from a generator that ignored it.
+    The semantic cache is not used, because it can return the answer to another question.
 
     Args:
         pipeline: Pipeline to test, with its documents already ingested.
         cases: Labeled questions, for example from :func:`load_cases`.
 
     Raises:
-        ValueError: If there are no cases.
+        ValueError: If there are no cases, or if one names a source that is not indexed.
         GenerationError: If the generator failed on the first case. Later failures are counted.
     """
-    pages: defaultdict[str, list[str]] = defaultdict(list)
-    for chunk in pipeline.chunks:
-        pages[chunk.source].append(chunk.text)
-    texts = defaultdict(str, {name: "\n".join(parts) for name, parts in pages.items()})
+    indexed = [SearchResult(chunk=chunk, score=0.0) for chunk in pipeline.chunks]
+    sanitizer = pipeline.sanitizer
+    allowed = indexed if sanitizer is None else sanitizer.sanitize_results(indexed)
+    names = {chunk.source for chunk in pipeline.chunks}
 
     results: list[CaseDiagnosis] = []
     for case in cases:
+        unknown = sorted(set(case.relevant_sources) - names)
+        if unknown:
+            raise ValueError(
+                f"The relevant source '{unknown[0]}' of '{case.question}' is not indexed. "
+                f"Names look like '{min(names, default='')}'"
+            )
         try:
-            answer = pipeline.ask(case.question, filters=case.filter_map or None)
+            answer = pipeline.ask(case.question, filters=case.filter_map or None, use_cache=False)
         except GenerationError as error:
             if not results:
                 raise
             results.append(CaseDiagnosis(case.question, "failed", False, False, str(error), ()))
             continue
         declined = answer.grounding.abstained
-        sources = tuple(dict.fromkeys(result.chunk.source for result in answer.sources))
+        opened = opens_with_refusal(answer.text)
         outcome: Outcome
-        if not case.answerable:
-            outcome = "declined" if declined else "not_declined"
+        if declined and not case.answerable:
+            outcome = "declined"
+        elif not case.answerable:
+            outcome = "declined_with_more" if opened else "answered_anyway"
         elif not case.expected_facts:
             outcome = "not_judged"
-        elif not declined and _contains_facts(answer.text, case.expected_facts):
+        elif not opened and _contains_facts(answer.text, case.expected_facts):
             outcome = "right"
         else:
-            outcome = _where_lost(case, format_context(answer.sources), set(sources), texts)
-        verified = answer.grounding.is_verified
+            outcome = _where_lost(case, answer.sources, indexed, allowed)
         results.append(
-            CaseDiagnosis(case.question, outcome, declined, verified, answer.text, sources)
+            CaseDiagnosis(
+                question=case.question,
+                outcome=outcome,
+                declined=declined,
+                verified=answer.grounding.is_verified,
+                answer=answer.text,
+                sources=tuple(dict.fromkeys(result.chunk.source for result in answer.sources)),
+            )
         )
     if not results:
         raise ValueError("At least one evaluation case is required")

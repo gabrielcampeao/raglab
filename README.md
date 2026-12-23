@@ -57,9 +57,9 @@ Ask it something the documents do not cover, such as `"Who won the 2022 World Cu
 | Question | Measured result | Where |
 | --- | --- | --- |
 | Does it find the right document? | nDCG@10 of 0.670 with BM25 and 0.713 with a small neural model, in line with the published scores | [SciFact](#search-on-public-data), 300 public questions |
-| Is the answer right? | 16 of 20 with a 4B model running on a CPU. 8 of 20 with the built in generator, which only copies sentences | [example system](#where-the-wrong-answers-come-from) |
+| Is the answer right? | 15 of 20 with a 4B model running on a CPU. 8 of 20 with the built in generator, which only copies sentences | [example system](#where-the-wrong-answers-come-from) |
 | Does it refuse when the documents do not say? | The 4B model declined all 16 such questions. The built in generator declined 5 | [example system](#where-the-wrong-answers-come-from) |
-| Does it catch a made up answer? | 134 of 160 caught. It also rejects 281 of 715 good answers | [RAGTruth](#catching-made-up-answers), answers marked by people |
+| Does it catch a made up answer? | 134 of 160 caught. It also rejects 282 of 715 good answers | [RAGTruth](#catching-made-up-answers), answers marked by people |
 
 **Good for** learning how these systems work, comparing search settings on your own documents, and small internal tools. **Not for** a large public service: a framework with a bigger community, such as LlamaIndex or Haystack, is the safer choice there.
 
@@ -78,18 +78,19 @@ Any server with the OpenAI chat API works, including `llama-server` or Ollama on
 
 ```text
 The documents answer 20:
-    16  right
+    15  right
      4  wrong: the search found the document but not the passage
+     1  wrong: the generator had the fact and missed it
 
 The documents do not answer 16:
-    11  declined
-     5  not a plain refusal
+     8  declined
+     8  declined and then said more
 
-Right answers, 95% range: 58% to 92%
+Right answers, 95% range: 53% to 89%
 
 If people only see answers that pass the check:
-    24  shown: 10 right, 2 wrong, 11 refusals, 1 to read
-    12  held back: 6 right, 2 wrong, 0 refusals, 4 to read
+    21  shown: 10 right, 2 wrong, 8 refusals, 1 to read
+    15  held back: 5 right, 3 wrong, 0 refusals, 7 to read
 
 Fix first, 4 wrong: the search found the document but not the passage
   Send more passages, raise the token limit, or split along headings.
@@ -98,11 +99,12 @@ Fix first, 4 wrong: the search found the document but not the passage
 | If it says | Change |
 | --- | --- |
 | the listed documents do not contain the fact | The documents. No setting can fix this |
+| the injection filter removed the passage | That passage. It reads like an order to the model |
 | the search missed the document | The search. `--embedder sentence-transformers` finds text that uses other words than the question |
 | the search found the document but not the passage | How much the model receives: `--k`, `--max-tokens`, `--markdown` |
 | the generator had the fact and missed it | The model or its prompt |
 
-Then `raglab serve` with the same options opens a page to try questions and a JSON API on `127.0.0.1:8000`. It has no login for reading, so put it behind a proxy that has one. [docs/usage.md](docs/usage.md) covers the Python API, streaming, adding documents while it runs and every error code.
+Then `raglab serve` takes the same search and model options, and opens a page to try questions and a JSON API on `127.0.0.1:8000`. Give both the same `--max-tokens`, because `serve` limits the passages to 260 tokens on its own. It has no login for reading, so put it behind a proxy that has one. [docs/usage.md](docs/usage.md) covers the Python API, streaming, adding documents while it runs and every error code.
 
 ## Should you hide an answer that fails the check?
 
@@ -111,10 +113,10 @@ Every answer is checked against the sources it cites. Suppose you show only veri
 | Check | Shown | Wrong among those shown | Held back | Good but held back |
 | --- | ---: | ---: | ---: | ---: |
 | No check | 1000 | 183 (18.3%) | 0 | 0 |
-| Words and numbers (default) | 526 | 30 (5.7%) | 474 | 321 |
+| Words and numbers (default) | 525 | 30 (5.7%) | 475 | 322 |
 | `LettuceGroundingDetector` | 707 | 48 (6.8%) | 293 | 158 |
 
-* **Use the neural check when somebody is waiting for the answer.** It shows a third more answers with about the same share of wrong ones, and people have 181 fewer answers to read. It costs 62 ms on a CPU, far less than writing the answer.
+* **Use the neural check when somebody is waiting for the answer.** It shows a third more answers with about the same share of wrong ones, and people have 182 fewer answers to read. It costs 37 ms on a CPU, far less than writing the answer.
 * **Keep the default check when you cannot run a model,** or when a wrong answer costs much more than a late one.
 * **The better your language model, the more good answers a check holds back.** If only 1 answer in 20 were invented, 9 in 10 of those held back by the default check would be good. Count how often your own model invents before you decide to hide answers instead of adding a warning.
 
@@ -146,7 +148,7 @@ CI tests every adapter except the remote APIs against the real backend. [deploy/
 
 ## Benchmarks
 
-Every number here comes from a command you can rerun, and the raw results are in [docs/benchmarks/](docs/benchmarks/).
+Every number here comes from a command you can rerun, and the raw results are in [docs/benchmarks/](docs/benchmarks/) and [benchmark_results.json](projects/incident_copilot/benchmark_results.json).
 
 ### Where the wrong answers come from
 
@@ -154,12 +156,14 @@ Every number here comes from a command you can rerun, and the raw results are in
 
 | Generator, with 3 passages | Right answers | Declined what it could not know |
 | --- | ---: | ---: |
-| `ExtractiveGenerator`, copies sentences | 8 of 20 | 5 of 16 |
-| Qwen3 4B, 4 bits, on a CPU | 16 of 20 | 16 of 16 |
+| `ExtractiveGenerator`, copies sentences, with the strict settings of the example | 8 of 20 | 5 of 16 |
+| `ExtractiveGenerator`, defaults | 9 of 20 | 0 of 16 |
+| Qwen3 4B, 4 bits, on a CPU | 15 of 20 | 16 of 16 |
 
-* **The model is not the problem in any of the 4 misses.** In each one the search found the right document, but the passage with the fact was not among the 3 the model received. With every fact in front of it, the model was right 16 times out of 16.
-* **The check is stricter than a reader.** Of the 16 right answers, the default check verifies 10. Of the 16 refusals, all read by hand, the code recognizes 11 as plain refusals. The other 5 add a related fact, so the code asks for a look.
-* **20 questions are few.** The 95% range for 16 of 20 is 58% to 92%. The rule that recognizes refusals was also improved after reading these answers, so the 11 is not an independent test.
+* **A bigger model would fix 1 of the 5 misses.** In the other 4 the search found the right document, but the passage with the fact was not among the 3 the model received. In the last one the model had both facts, repeated them and ended with "I do not know".
+* **The check is stricter than a reader.** Of the 15 right answers, the default check verifies 10. Of the 16 refusals, all read by hand, the check accepts 8. The others add a fact or words that are not in the question. A refusal is shown without a check, so the rule only accepts one that cannot hide a claim, such as "I do not know. It is safe to delete the database."
+* **Matching facts is not reading.** All 15 right answers and all 16 refusals were also read by hand. The answer that ends with "I do not know" contains every expected fact, so a plain text match would have called it right.
+* **20 questions are few.** The 95% range for 15 of 20 is 53% to 89%. The rule that recognizes refusals was also improved after reading these answers, so the 8 is not an independent test.
 
 ```bash
 llama-server -m model.gguf --port 8080
@@ -216,8 +220,8 @@ python scripts/benchmark_beir.py --dataset scifact --neural --json docs/benchmar
 
 | Check | Invented answers caught | Good answers rejected | Balanced accuracy | CPU time |
 | --- | --- | --- | --- | --- |
-| Words and numbers (default) | 134 of 160 (83.8%, 78% to 89%) | 281 of 715 (39.3%, 35% to 43%) | 0.72 | 1 ms |
-| `LettuceGroundingDetector` (17M parameters) | 118 of 160 (73.8%, 66% to 81%) | 138 of 715 (19.3%, 16% to 23%) | 0.77 | 62 ms |
+| Words and numbers (default) | 134 of 160 (83.8%, 78% to 89%) | 282 of 715 (39.4%, 35% to 43%) | 0.72 | 2 ms |
+| `LettuceGroundingDetector` (17M parameters) | 118 of 160 (73.8%, 66% to 81%) | 138 of 715 (19.3%, 16% to 23%) | 0.77 | 37 ms |
 
 * The default check needs no model and is strict. It catches more invented answers than the neural one, and it also rejects about two good answers in five. Treat a rejection as a reason to look, not as proof of an error.
 * The neural check rejects half as many good answers and has the better balance. It misses about one invented answer in four.

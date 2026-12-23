@@ -34,7 +34,7 @@ Toy RAG examples usually stop at half a dozen short FAQ paragraphs where any ret
 
 The retrieval side is close to perfect on this small corpus. The answers are not: the full pipeline gives a right answer to 8 of 20 questions and refuses 5 of 16. The generator that copies sentences is the weak part.
 
-With Qwen3 4B in its place, 16 of 20 answers are right and it declines all 16 questions it cannot know. `raglab diagnose` shows where the other 4 are lost: the search finds the right document, but the passage with the fact is not among the 3 the model receives. The next improvement belongs there. The [main README](../../README.md#find-out-why-your-answers-are-wrong) has the command and the full report.
+With Qwen3 4B in its place, 15 of 20 answers are right and it declines all 16 questions it cannot know. `raglab diagnose` shows where the other 5 are lost. In 4 of them the search finds the right document, but the passage with the fact is not among the 3 the model receives. The next improvement belongs there. The [main README](../../README.md#find-out-why-your-answers-are-wrong) has the command and the full report.
 
 ## Running the autonomous playbook and benchmark
 

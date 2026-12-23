@@ -8,7 +8,7 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 * `raglab diagnose` and `diagnose()` answer your labeled questions and say which step lost each wrong answer: the documents, the search, the passages sent to the model or the model itself. The report also shows what people would see if only verified answers were shown.
 * `--timeout` sets how long the CLI waits for a language model, which matters when it runs on a CPU.
-* Results for a 4B language model on the Incident Copilot questions, in `docs/benchmarks/language_model_3_sources.json`: 16 right answers of 20, against 8 for the generator that copies sentences.
+* Results for a 4B language model on the Incident Copilot questions, in `docs/benchmarks/language_model_3_sources.json`: 15 right answers of 20, against 8 for the generator that copies sentences.
 * MIT license. The repository was public without one, so nobody had permission to use the code.
 * `LettuceGroundingDetector` checks answers with a 17M parameter model on CPU, through the new `lettucedetect` extra. Pass it as `RAGPipeline(detector=...)` or `verify_answer(..., detector=...)`, or write your own `GroundingDetector`.
 * `GroundingReport.unsupported_claims` lists the sentences that failed the check.
@@ -41,9 +41,11 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ### Fixed
 
+* An API key with a line break at the end, common in files saved on Windows, no longer appears in the error message. Spaces around the key are removed.
+* `verify_answer` recognizes a refusal that cites sources or repeats the question, and no longer fails on a citation with thousands of digits. A refusal is shown as verified, so every word of it has to come from a fixed list or from the question.
 * `raglab ask` no longer lists its matches under "Sources" when it refuses to answer. They now appear as the closest documents, with a note that none of them answers the question.
 * Install hints name the missing library instead of `raglab`. The package called `raglab` on PyPI is an unrelated project, so the old hint installed someone else's code.
-* `verify_answer` rejects a claim with a number that is not in the cited sources, stops counting list markers such as `1.`, headings and introduction lines as claims, and recognizes refusals such as "Unable to answer based on given passages". On the RAGTruth test split it catches 134 of 160 invented answers, up from 19, and rejects 281 of 715 good ones, up from 37.
+* `verify_answer` rejects a claim with a number that is not in the cited sources, stops counting list markers such as `1.`, headings and introduction lines as claims, and recognizes refusals such as "Unable to answer based on given passages". On the RAGTruth test split it catches 134 of 160 invented answers, up from 19, and rejects 282 of 715 good ones, up from 37.
 * `ContextSanitizer` also checks the section title and the source of a chunk, because both appear in the prompt. A Markdown heading with an injected instruction used to reach the model without a finding.
 * `RAGPipeline.ingest` keeps the last document when an id appears twice in the same call. It used to index both under the same chunk ids, and an index saved that way could not be loaded.
 * The streaming route held the pipeline lock while writing to the client, so one client that stopped reading blocked every other request. Generation now runs in a worker that stops when the request ends, and the handler writes outside the lock with a 120 second deadline.
