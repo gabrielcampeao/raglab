@@ -6,6 +6,9 @@ Notable changes to `raglab` follow [Keep a Changelog](https://keepachangelog.com
 
 ### Added
 
+* `raglab diagnose` and `diagnose()` answer your labeled questions and say which step lost each wrong answer: the documents, the search, the passages sent to the model or the model itself. The report also shows what people would see if only verified answers were shown.
+* `--timeout` sets how long the CLI waits for a language model, which matters when it runs on a CPU.
+* Results for a 4B language model on the Incident Copilot questions, in `docs/benchmarks/language_model_3_sources.json`: 16 right answers of 20, against 8 for the generator that copies sentences.
 * MIT license. The repository was public without one, so nobody had permission to use the code.
 * `LettuceGroundingDetector` checks answers with a 17M parameter model on CPU, through the new `lettucedetect` extra. Pass it as `RAGPipeline(detector=...)` or `verify_answer(..., detector=...)`, or write your own `GroundingDetector`.
 * `GroundingReport.unsupported_claims` lists the sentences that failed the check.

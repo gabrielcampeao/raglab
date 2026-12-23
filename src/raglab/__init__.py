@@ -11,6 +11,7 @@ from raglab.chunking import (
 )
 from raglab.conversation import ConversationalRAG, ConversationTurn, condense_follow_up
 from raglab.corrective import CorrectiveOutcome, CorrectiveRAG, CorrectiveStep
+from raglab.diagnosis import CaseDiagnosis, Diagnosis, diagnose
 from raglab.documents import load_directory
 from raglab.embedding_cache import CachedEmbedder
 from raglab.embeddings import Embedder, HashingEmbedder, TfidfEmbedder
@@ -22,6 +23,7 @@ from raglab.evaluation import (
     evaluate_pipeline,
     evaluate_retrieval,
     load_cases,
+    wilson_interval,
 )
 from raglab.generation import (
     NO_ANSWER,
@@ -77,6 +79,7 @@ __all__ = [
     "Answer",
     "BM25Retriever",
     "CachedEmbedder",
+    "CaseDiagnosis",
     "Chunk",
     "ContextSanitizer",
     "ConversationTurn",
@@ -86,6 +89,7 @@ __all__ = [
     "CorrectiveStep",
     "CrossTermReranker",
     "DenseRetriever",
+    "Diagnosis",
     "Document",
     "Embedder",
     "EndToEndReport",
@@ -135,6 +139,7 @@ __all__ = [
     "create_retriever",
     "create_server",
     "decompose_query",
+    "diagnose",
     "diversify_mmr",
     "estimate_tokens",
     "evaluate_by_category",
@@ -151,4 +156,5 @@ __all__ = [
     "split_sentences",
     "strip_invisible_characters",
     "verify_answer",
+    "wilson_interval",
 ]

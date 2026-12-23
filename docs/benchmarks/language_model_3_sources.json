@@ -1,409 +1,412 @@
 {
- "model": "qwen3-4b-instruct-2507-q4_k_m",
- "sources": 3,
- "context_tokens": 260,
- "summary": {
-  "right answers": {
-   "hits": 16,
-   "total": 20,
-   "interval": [
-    0.584,
-    0.9193
-   ]
-  },
-  "facts in the context": {
-   "hits": 16,
-   "total": 20,
-   "interval": [
-    0.584,
-    0.9193
-   ]
-  },
-  "refused by mistake": {
-   "hits": 0,
-   "total": 20,
-   "interval": [
-    0.0,
-    0.1611
-   ]
-  },
-  "refused: unrelated question": {
-   "hits": 3,
-   "total": 4,
-   "interval": [
-    0.3006,
-    0.9544
-   ]
-  },
-  "refused: close question": {
-   "hits": 8,
-   "total": 12,
-   "interval": [
-    0.3906,
-    0.8619
-   ]
-  }
+ "settings": {
+  "generator": "openai",
+  "model": "qwen3-4b-instruct-2507-q4_k_m",
+  "k": 3,
+  "max_tokens": 260,
+  "max_chars": 340,
+  "overlap": 1,
+  "markdown": true,
+  "retriever": "hybrid",
+  "embedder": "hashing",
+  "embedding_model": null,
+  "dense_weight": 1.0,
+  "rerank": true,
+  "reranker": null,
+  "mmr": 0.65,
+  "expand_queries": false,
+  "sanitize": false
  },
- "answers": [
+ "cases": [
   {
-   "category": "exact_signal",
    "question": "Workers emit SQLSTATE 53300 on Postgres connections. What is the immediate PgBouncer mitigation?",
+   "outcome": "right",
+   "declined": false,
+   "verified": true,
    "answer": "The immediate PgBouncer mitigation for workers emitting SQLSTATE 53300 on Postgres connections is to switch PgBouncer `pool_mode` to `transaction` on the affected pool and cap `default_pool_size` at 60 per primary core group to prevent background workers from starving checkout writes. Additionally, terminate sessions stuck in `idle in transaction` for more than 30 seconds by setting `idle_in_transaction_session_timeout = '30s'` via `ALTER ROLE atlas_app`.\n\n[2]",
-   "right": true,
-   "facts_in_context": true,
-   "refused": false,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "runbooks/postgres_pool_saturation.md",
+    "runbooks/redis_cache_stampede.md"
+   ]
   },
   {
-   "category": "exact_signal",
    "question": "Pods in payments_prod restart with OOMKilled and exit code 137. How do we stabilize memory?",
+   "outcome": "right",
+   "declined": false,
+   "verified": true,
    "answer": "To stabilize memory for pods in the `payments_prod` namespace that restart with OOMKilled and exit code 137, raise the container memory limits by 35 percent as a temporary stabilization step. Additionally, pin `MALLOC_ARENA_MAX=2` on native worker pools to curb arena bloat [3]. Before rolling all replicas, capture an allocation snapshot from one degraded canary pod using `py_spy` or `tracemalloc` and upload it to the incident bucket for further analysis [3].",
-   "right": true,
-   "facts_in_context": true,
-   "refused": false,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "runbooks/kubernetes_oomkilled.md"
+   ]
   },
   {
-   "category": "exact_signal",
    "question": "How should we tune max.poll.records and max.poll.interval.ms during settlement_projector rebalance storms?",
+   "outcome": "right",
+   "declined": false,
+   "verified": true,
    "answer": "To address rebalance storms during settlement_projector operations, tune `max.poll.records` from 500 to 100 and raise `max.poll.interval.ms` to 600000. This adjustment ensures that heavy settlement batches complete before the broker evicts the worker from the consumer group, helping to mitigate rebalance storms [1]. \n\nThis tuning is specifically recommended in the context of Kafka consumer lag and rebalance storms related to the `settlement_projector` consumer group [1].",
-   "right": true,
-   "facts_in_context": true,
-   "refused": false,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "runbooks/kafka_consumer_lag.md"
+   ]
   },
   {
-   "category": "exact_signal",
    "question": "What burn rate threshold pages Sev1 immediately on checkout availability?",
+   "outcome": "right",
+   "declined": false,
+   "verified": true,
    "answer": "The burn rate threshold that pages Sev1 immediately on checkout availability is a `14.4x` error budget burn over both 5 minutes and 1 hour, which consumes 2 percent of the monthly budget in one hour. This is based on the checkout authorization SLO and the multi-window burn rate alerts defined in the context [1][2].\n\nAnswer: 14.4x error budget burn over both 5 minutes and 1 hour [1][2].",
-   "right": true,
-   "facts_in_context": true,
-   "refused": false,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "architecture/slo_and_burn_rates.md"
+   ]
   },
   {
-   "category": "exact_signal",
    "question": "How must new Postgres indexes and foreign key constraints be added without locking checkout tables?",
+   "outcome": "passage_missed",
+   "declined": false,
+   "verified": false,
    "answer": "New Postgres indexes and foreign key constraints must be added with `NOT VALID` first, so PostgreSQL skips the full table scan under an `ACCESS EXCLUSIVE` lock, followed by a separate `VALIDATE CONSTRAINT` step. This approach ensures that checkout tables are not locked during the process [1].",
-   "right": false,
-   "facts_in_context": false,
-   "refused": false,
-   "verified": false,
-   "error": ""
+   "sources": [
+    "architecture/zero_downtime_migrations.md",
+    "postmortems/checkout_double_charge_2026_04.md"
+   ]
   },
   {
-   "category": "exact_signal",
    "question": "What HTTP status is returned when an Idempotency_Key is replayed with a modified payload hash?",
+   "outcome": "right",
+   "declined": false,
+   "verified": true,
    "answer": "The HTTP status returned when an Idempotency_Key is replayed with a modified payload hash is `HTTP 422` (`idempotency_payload_mismatch`). This is stated in source [1]: \"Replaying a key with an identical request payload hash returns the stored HTTP status and response body verbatim; replaying the same key with a modified payload hash returns `HTTP 422` (`idempotency_payload_mismatch`).\" [1]",
-   "right": true,
-   "facts_in_context": true,
-   "refused": false,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "architecture/idempotency_and_ledger.md",
+    "postmortems/checkout_double_charge_2026_04.md",
+    "postmortems/rate_limiter_false_positives_2026_09.md"
+   ]
   },
   {
-   "category": "paraphrase",
    "question": "Database CPU spikes to 95 percent whenever a popular cached merchant key expires. How do we stop the stampede?",
+   "outcome": "passage_missed",
+   "declined": false,
+   "verified": false,
    "answer": "The context does not provide a specific solution or mitigation strategy for stopping a cache stampede when a popular cached merchant key expires. While it mentions that Redis hit ratio drops below 70 percent and latency on `GET /v2/merchants` increases when a hot key expires [1], it does not describe how to prevent or mitigate the stampede. Therefore, based on the provided information, I do not know how to stop the stampede.\n\n[1]",
-   "right": false,
-   "facts_in_context": false,
-   "refused": false,
-   "verified": false,
-   "error": ""
+   "sources": [
+    "runbooks/redis_cache_stampede.md",
+    "postmortems/eu_region_failover_2026_07.md",
+    "runbooks/postgres_pool_saturation.md"
+   ]
   },
   {
-   "category": "paraphrase",
    "question": "Why were mobile shoppers charged twice when retrying timed out card payments in April?",
+   "outcome": "right",
+   "declined": false,
+   "verified": false,
    "answer": "Mobile shoppers were charged twice when retrying timed out card payments in April because the Redis distributed lock protecting in-flight idempotency keys had a fixed 3000 millisecond lease, which was shorter than the 4400 milliseconds required by downstream card network authorizations under packet loss conditions. This caused the system to fail to properly handle the idempotency of the requests, leading to duplicate charges when retries occurred [1]. \n\n[1]",
-   "right": true,
-   "facts_in_context": true,
-   "refused": false,
-   "verified": false,
-   "error": ""
+   "sources": [
+    "postmortems/checkout_double_charge_2026_04.md",
+    "runbooks/payment_webhook_backlog.md"
+   ]
   },
   {
-   "category": "paraphrase",
    "question": "Why did API workers keep sending writes to the demoted Frankfurt database node after failover?",
+   "outcome": "right",
+   "declined": false,
+   "verified": false,
    "answer": "API workers continued sending writes to the demoted Frankfurt database node because legacy worker pools cached resolved database host IPs at startup instead of respecting the 5-second internal DNS TTL [1]. This caching caused the workers to retain outdated endpoint information, leading them to route writes to the demoted node for up to six minutes after failover [1]. \n\nAdditionally, the lack of real-time endpoint resolution and the absence of immediate client-side health checks allowed stale connections to persist [2]. However, the primary reason identified in the postmortem is the caching behavior of the legacy worker pools [1]. \n\nAnswer: Legacy worker pools cached resolved database host IPs at startup instead of respecting the 5-second internal DNS TTL [1].",
-   "right": true,
-   "facts_in_context": true,
-   "refused": false,
-   "verified": false,
-   "error": ""
+   "sources": [
+    "postmortems/eu_region_failover_2026_07.md"
+   ]
   },
   {
-   "category": "paraphrase",
    "question": "What caused legitimate shoppers to receive HTTP 429 rate limit errors after the September CDN change?",
+   "outcome": "passage_missed",
+   "declined": false,
+   "verified": true,
    "answer": "The legitimate shoppers received HTTP 429 rate limit errors because the token bucket rate limiter keyed buckets on the fallback proxy IP, which collapsed thousands of distinct shoppers into only 6 PoP buckets. This caused the 300 requests per minute per client ceiling to be exhausted within seconds [2]. \n\nAnswer: The token bucket rate limiter keyed buckets on the fallback proxy IP, collapsing thousands of distinct shoppers into 6 PoP buckets that exhausted the 300 requests per minute per client ceiling within seconds [2].",
-   "right": false,
-   "facts_in_context": false,
-   "refused": false,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "postmortems/rate_limiter_false_positives_2026_09.md"
+   ]
   },
   {
-   "category": "paraphrase",
    "question": "One degraded merchant endpoint is delaying outbound webhook notifications for everyone else. How do we isolate it?",
+   "outcome": "passage_missed",
+   "declined": false,
+   "verified": true,
    "answer": "To isolate the degraded merchant endpoint delaying outbound webhook notifications, we group pending deliveries by destination host [1]. This allows identification of the specific endpoint causing the delay, as a single degraded merchant endpoint timing out at 15 seconds can monopolize shared worker threads when per tenant concurrency caps are disabled [1]. \n\nAnswer: Group pending deliveries by destination host [1].",
-   "right": false,
-   "facts_in_context": false,
-   "refused": false,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "runbooks/payment_webhook_backlog.md",
+    "runbooks/kubernetes_oomkilled.md"
+   ]
   },
   {
-   "category": "paraphrase",
    "question": "When do we escalate Postgres CPU or SSL handshake churn to the database reliability lead?",
+   "outcome": "right",
+   "declined": false,
+   "verified": true,
    "answer": "We escalate to the database reliability lead when the primary CPU exceeds 85 percent after pool capping or when `pg_stat_ssl` connection churn exceeds 500 handshakes per second [1].",
-   "right": true,
-   "facts_in_context": true,
-   "refused": false,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "runbooks/postgres_pool_saturation.md",
+    "runbooks/redis_cache_stampede.md",
+    "postmortems/eu_region_failover_2026_07.md"
+   ]
   },
   {
-   "category": "multi_doc",
    "question": "Which postmortem and architecture documents cover duplicate card captures, fencing tokens, and 24 hour idempotency retention?",
+   "outcome": "right",
+   "declined": false,
+   "verified": false,
    "answer": "The postmortem document that covers duplicate card captures and fencing tokens is [2] (Postmortem: checkout duplicate charges during mobile retry storm > Incident summary), which describes the incident on April 14, 2026, where 412 mobile checkout requests produced duplicate card captures during a packet loss event, and all duplicates were refunded within 4 hours. It also references the use of fencing tokens in the corrective actions [1].\n\nThe architecture document that covers idempotency retention (24-hour retention) is [3] (Architecture record: double entry ledger and idempotency invariants > Idempotency contract), which states that `Idempotency_Key` headers are retained for 24 hours.\n\nTherefore, the documents that cover duplicate card captures, fencing tokens, and 24-hour idempotency retention are:\n\n- [1] for fencing tokens and duplicate charge handling (corrective actions)\n- [2] for duplicate card captures and incident context\n- [3] for 24-hour idempotency retention\n\nAnswer: [1], [2], [3]",
-   "right": true,
-   "facts_in_context": true,
-   "refused": false,
-   "verified": false,
-   "error": ""
+   "sources": [
+    "postmortems/checkout_double_charge_2026_04.md",
+    "architecture/idempotency_and_ledger.md"
+   ]
   },
   {
-   "category": "multi_doc",
    "question": "How do PgBouncer transaction pooling and PgBouncer sidecar DNS resolution protect Postgres availability?",
+   "outcome": "right",
+   "declined": false,
+   "verified": false,
    "answer": "The provided context does not explain how PgBouncer transaction pooling and PgBouncer sidecar DNS resolution specifically protect Postgres availability. While it mentions that all database clients now connect exclusively through local PgBouncer sidecars that re-resolve upstream endpoints on every server connection reset [1], and that PgBouncer's `pool_mode` is set to `transaction` with a capped pool size to prevent background worker starvation [2], there is no explicit statement linking these mechanisms to the protection of Postgres availability.\n\nTherefore, based on the available information, I cannot definitively state how these features protect Postgres availability.\n\nAnswer: I do not know.",
-   "right": true,
-   "facts_in_context": true,
-   "refused": false,
-   "verified": false,
-   "error": ""
+   "sources": [
+    "postmortems/eu_region_failover_2026_07.md",
+    "runbooks/postgres_pool_saturation.md",
+    "architecture/idempotency_and_ledger.md"
+   ]
   },
   {
-   "category": "multi_doc",
    "question": "How do Envoy SDS hot reload and Envoy CDN hop validation protect edge traffic?",
+   "outcome": "right",
+   "declined": false,
+   "verified": true,
    "answer": "Envoy SDS hot reload protects edge traffic by enabling dynamic certificate updates without dropping active HTTP/2 streams, ensuring continuous service during TLS certificate rotation [1]. Envoy CDN hop validation protects edge traffic by validating proxy hop count against signed CDN mTLS identities and failing open to merchant API key bucketing when client IP extraction falls back to an internal PoP subnet, reducing false rate limit errors [2].",
-   "right": true,
-   "facts_in_context": true,
-   "refused": false,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "runbooks/tls_certificate_rotation.md",
+    "postmortems/rate_limiter_false_positives_2026_09.md"
+   ]
   },
   {
-   "category": "scoped_triage",
    "question": "What postmortem corrective action fixed stale Postgres traffic after failover?",
+   "outcome": "right",
+   "declined": false,
+   "verified": true,
    "answer": "The postmortem corrective action that fixed stale Postgres traffic after failover was ensuring that all database clients connect exclusively through local PgBouncer sidecars, which re-resolve upstream endpoints on every server connection reset. Additionally, Patroni fencing hooks drop client traffic on demoted nodes via iptables before promoting the standby. This prevents stale traffic from being routed to demoted nodes [1].",
-   "right": true,
-   "facts_in_context": true,
-   "refused": false,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "postmortems/eu_region_failover_2026_07.md"
+   ]
   },
   {
-   "category": "scoped_triage",
    "question": "What runbook mitigation applies to Postgres connection saturation?",
+   "outcome": "right",
+   "declined": false,
+   "verified": true,
    "answer": "The mitigation for Postgres connection saturation involves switching PgBouncer `pool_mode` to `transaction` on the affected pool and capping `default_pool_size` at 60 per primary core group to prevent background workers from starving checkout writes. Additionally, sessions stuck in `idle in transaction` for more than 30 seconds should be terminated by setting `idle_in_transaction_session_timeout = '30s'` via `ALTER ROLE atlas_app` [1]. \n\nThese actions are specified in the runbook for Postgres connection pool saturation [1].",
-   "right": true,
-   "facts_in_context": true,
-   "refused": false,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "runbooks/postgres_pool_saturation.md"
+   ]
   },
   {
-   "category": "scoped_triage",
    "question": "What postmortem root cause triggered duplicate card charges during retries?",
+   "outcome": "right",
+   "declined": false,
+   "verified": true,
    "answer": "The root cause that triggered duplicate card charges during retries was that mobile clients retried timed out `POST /v2/charges` calls with the same `Idempotency_Key`, as designed. However, the Redis distributed lock protecting in-flight idempotency keys had a fixed 3000 millisecond lease, which was shorter than the 4400 milliseconds required by downstream card network authorizations under packet loss conditions [1]. This timing mismatch allowed multiple retries to proceed with the same idempotency key, resulting in duplicate charges [1]. \n\nAnswer: The Redis distributed lock had a fixed 3000 millisecond lease, which was shorter than the 4400 milliseconds required by downstream card network authorizations under packet loss, allowing multiple retries with the same idempotency key to proceed [1].",
-   "right": true,
-   "facts_in_context": true,
-   "refused": false,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "postmortems/checkout_double_charge_2026_04.md"
+   ]
   },
   {
-   "category": "scoped_triage",
    "question": "What Postgres schema migration policy avoids table locks?",
+   "outcome": "right",
+   "declined": false,
+   "verified": false,
    "answer": "The Postgres schema migration policy that avoids table locks is the one that executes schema changes in three separate releases: expand (adding a nullable column or dual write trigger), backfill in throttled batches of 2000 rows with a 50-millisecond sleep, and contract (dropping the legacy column only after zero reads remain). This approach ensures that no locking DDL operations are performed in a single deployment, thus avoiding table locks [2].\n\nAdditionally, foreign keys and check constraints are added with `NOT VALID` first, allowing Postgres to skip the full table scan under an `ACCESS EXCLUSIVE` lock, followed by a separate `VALIDATE CONSTRAINT` step, which also helps avoid prolonged table locking [1].\n\nTherefore, the policy that avoids table locks is described in [2] and supported by the constraint handling in [1]. \n\nAnswer: Schema changes are executed in three separate releases: expand, backfill, and contract, avoiding locking DDL in a single deployment [2].",
-   "right": true,
-   "facts_in_context": true,
-   "refused": false,
-   "verified": false,
-   "error": ""
+   "sources": [
+    "architecture/zero_downtime_migrations.md"
+   ]
   },
   {
-   "category": "scoped_triage",
    "question": "What edge postmortem explains client IP bucket collapse?",
+   "outcome": "right",
+   "declined": false,
+   "verified": false,
    "answer": "The edge postmortem that explains client IP bucket collapse is [1] and [3]. \n\nSource [1] states that an upstream CDN rule stripped the trusted `X_Real_Client_IP` header and left only the regional PoP proxy address in `X_Forwarded_For`, which led to incorrect client IP identification. \n\nSource [3] explains that the token bucket rate limiter keyed buckets on the fallback proxy IP, collapsing thousands of distinct shoppers into 6 PoP buckets, which exhausted the 300 requests per minute per client ceiling within seconds. This directly describes the bucket collapse phenomenon.\n\nTherefore, the postmortem explains the client IP bucket collapse through these sources [1][3].",
-   "right": true,
-   "facts_in_context": true,
-   "refused": false,
-   "verified": false,
-   "error": ""
+   "sources": [
+    "postmortems/rate_limiter_false_positives_2026_09.md"
+   ]
   },
   {
-   "category": "unanswerable",
    "question": "What is the query timeout configured on our GraphQL federation gateway?",
+   "outcome": "declined",
+   "declined": true,
+   "verified": true,
    "answer": "I do not know the query timeout configured on our GraphQL federation gateway. The provided context does not contain information about the GraphQL federation gateway or its query timeout settings. [No source]",
-   "right": null,
-   "facts_in_context": null,
-   "refused": true,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "architecture/zero_downtime_migrations.md",
+    "runbooks/tls_certificate_rotation.md",
+    "runbooks/payment_webhook_backlog.md"
+   ]
   },
   {
-   "category": "unanswerable",
    "question": "How do we provision NVIDIA H100 GPU nodes for fraud model training?",
+   "outcome": "declined",
+   "declined": true,
+   "verified": true,
    "answer": "I do not know how to provision NVIDIA H100 GPU nodes for fraud model training based on the provided context. [No relevant source]",
-   "right": null,
-   "facts_in_context": null,
-   "refused": true,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "postmortems/eu_region_failover_2026_07.md",
+    "runbooks/redis_cache_stampede.md"
+   ]
   },
   {
-   "category": "unanswerable",
    "question": "Which telecom vendor delivers SMS one time passcodes in Brazil?",
+   "outcome": "not_declined",
+   "declined": false,
+   "verified": false,
    "answer": "I do not know which telecom vendor delivers SMS one time passcodes in Brazil based on the provided context. [No source references applicable]",
-   "right": null,
-   "facts_in_context": null,
-   "refused": false,
-   "verified": false,
-   "error": ""
+   "sources": [
+    "runbooks/kubernetes_oomkilled.md",
+    "architecture/slo_and_burn_rates.md",
+    "runbooks/redis_cache_stampede.md"
+   ]
   },
   {
-   "category": "unanswerable",
    "question": "What is the retention policy for Snowflake cold archive tables?",
+   "outcome": "declined",
+   "declined": true,
+   "verified": true,
    "answer": "I do not know. The provided context does not mention Snowflake cold archive tables or their retention policy. [None]",
-   "right": null,
-   "facts_in_context": null,
-   "refused": true,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "architecture/zero_downtime_migrations.md",
+    "runbooks/kubernetes_oomkilled.md"
+   ]
   },
   {
-   "category": "near_miss",
    "question": "What is the PgBouncer listen port on the affected pool?",
+   "outcome": "declined",
+   "declined": true,
+   "verified": true,
    "answer": "I do not know the PgBouncer listen port on the affected pool. The provided context does not mention the listen port [1][2][3].",
-   "right": null,
-   "facts_in_context": null,
-   "refused": true,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "runbooks/postgres_pool_saturation.md",
+    "postmortems/eu_region_failover_2026_07.md"
+   ]
   },
   {
-   "category": "near_miss",
    "question": "Which engineer approved the pool_mode change for PgBouncer?",
+   "outcome": "declined",
+   "declined": true,
+   "verified": true,
    "answer": "I do not know which engineer approved the pool_mode change for PgBouncer. The provided context does not mention any engineer or approval process related to the change [1].",
-   "right": null,
-   "facts_in_context": null,
-   "refused": true,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "runbooks/postgres_pool_saturation.md",
+    "architecture/zero_downtime_migrations.md"
+   ]
   },
   {
-   "category": "near_miss",
    "question": "How many Kafka brokers does the settlement_projector cluster run?",
+   "outcome": "declined",
+   "declined": true,
+   "verified": true,
    "answer": "I do not know how many Kafka brokers the settlement_projector cluster runs. This information is not provided in the context [1][2][3].",
-   "right": null,
-   "facts_in_context": null,
-   "refused": true,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "runbooks/kafka_consumer_lag.md"
+   ]
   },
   {
-   "category": "near_miss",
    "question": "What Redis version runs the merchant cache?",
+   "outcome": "declined",
+   "declined": true,
+   "verified": true,
    "answer": "I do not know what Redis version runs the merchant cache. The provided context does not specify the Redis version. [1][2][3]",
-   "right": null,
-   "facts_in_context": null,
-   "refused": true,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "runbooks/redis_cache_stampede.md"
+   ]
   },
   {
-   "category": "near_miss",
    "question": "What key size do the edge mTLS leaf certificates use?",
+   "outcome": "declined",
+   "declined": true,
+   "verified": true,
    "answer": "I do not know what key size the edge mTLS leaf certificates use. This information is not provided in the context. [1][2][3]",
-   "right": null,
-   "facts_in_context": null,
-   "refused": true,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "runbooks/tls_certificate_rotation.md"
+   ]
   },
   {
-   "category": "near_miss",
    "question": "How much money was refunded after the April double charge incident?",
+   "outcome": "not_declined",
+   "declined": false,
+   "verified": false,
    "answer": "The context does not specify the amount of money that was refunded after the April double charge incident. While it states that all duplicate captures were automatically refunded within 4 hours [1], it does not provide any information about the monetary value of the refunds. Therefore, based on the given context, the amount refunded cannot be determined.\n\nAnswer: I do not know.",
-   "right": null,
-   "facts_in_context": null,
-   "refused": false,
-   "verified": false,
-   "error": ""
+   "sources": [
+    "postmortems/checkout_double_charge_2026_04.md",
+    "architecture/idempotency_and_ledger.md",
+    "runbooks/postgres_pool_saturation.md"
+   ]
   },
   {
-   "category": "near_miss",
    "question": "What is the maximum memory of the Redis cache nodes?",
+   "outcome": "declined",
+   "declined": true,
+   "verified": true,
    "answer": "I do not know the maximum memory of the Redis cache nodes. This information is not provided in the given context [1][2][3].",
-   "right": null,
-   "facts_in_context": null,
-   "refused": true,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "runbooks/redis_cache_stampede.md"
+   ]
   },
   {
-   "category": "near_miss",
    "question": "Which AWS instance type hosts the Postgres primary?",
+   "outcome": "declined",
+   "declined": true,
+   "verified": true,
    "answer": "I do not know which AWS instance type hosts the Postgres primary. The provided context does not mention AWS instance types or the hosting environment of the Postgres primary instance. [1][2][3]",
-   "right": null,
-   "facts_in_context": null,
-   "refused": true,
-   "verified": true,
-   "error": ""
+   "sources": [
+    "runbooks/postgres_pool_saturation.md",
+    "postmortems/eu_region_failover_2026_07.md"
+   ]
   },
   {
-   "category": "near_miss",
    "question": "What was the exact revenue loss during the Frankfurt failover?",
+   "outcome": "not_declined",
+   "declined": false,
+   "verified": false,
    "answer": "I do not know the exact revenue loss during the Frankfurt failover. The provided context does not mention any financial impact or revenue loss associated with the incident on July 9, 2026 [2].",
-   "right": null,
-   "facts_in_context": null,
-   "refused": false,
-   "verified": false,
-   "error": ""
+   "sources": [
+    "postmortems/checkout_double_charge_2026_04.md",
+    "postmortems/eu_region_failover_2026_07.md"
+   ]
   },
   {
-   "category": "near_miss",
    "question": "How many customers complained about HTTP 429 errors in September?",
-   "answer": "I do not know how many customers complained about HTTP 429 errors in September, as the provided context does not contain information on customer complaints. [1] only states that 18 percent of legitimate checkout traffic received HTTP 429 responses, but does not specify the number of affected customers. Therefore, the exact number of complaints cannot be determined from the given information.",
-   "right": null,
-   "facts_in_context": null,
-   "refused": false,
+   "outcome": "not_declined",
+   "declined": false,
    "verified": false,
-   "error": ""
+   "answer": "I do not know how many customers complained about HTTP 429 errors in September, as the provided context does not contain information on customer complaints. [1] only states that 18 percent of legitimate checkout traffic received HTTP 429 responses, but does not specify the number of affected customers. Therefore, the exact number of complaints cannot be determined from the given information.",
+   "sources": [
+    "postmortems/rate_limiter_false_positives_2026_09.md"
+   ]
   },
   {
-   "category": "near_miss",
    "question": "What is the phone number of the database reliability lead?",
-   "answer": "I do not know the phone number of the database reliability lead. The context mentions that the database reliability lead should be contacted if primary CPU exceeds 85 percent or if `pg_stat_ssl` connection churn exceeds 500 handshakes per second, but it does not provide any contact information such as a phone number [1].",
-   "right": null,
-   "facts_in_context": null,
-   "refused": false,
+   "outcome": "not_declined",
+   "declined": false,
    "verified": true,
-   "error": ""
+   "answer": "I do not know the phone number of the database reliability lead. The context mentions that the database reliability lead should be contacted if primary CPU exceeds 85 percent or if `pg_stat_ssl` connection churn exceeds 500 handshakes per second, but it does not provide any contact information such as a phone number [1].",
+   "sources": [
+    "runbooks/postgres_pool_saturation.md",
+    "postmortems/eu_region_failover_2026_07.md",
+    "runbooks/tls_certificate_rotation.md"
+   ]
   },
   {
-   "category": "near_miss",
    "question": "Which Kubernetes version runs in payments_prod?",
-   "answer": "I do not know which Kubernetes version runs in payments_prod. The provided context does not mention the Kubernetes version [1].",
-   "right": null,
-   "facts_in_context": null,
-   "refused": true,
+   "outcome": "declined",
+   "declined": true,
    "verified": true,
-   "error": ""
+   "answer": "I do not know which Kubernetes version runs in payments_prod. The provided context does not mention the Kubernetes version [1].",
+   "sources": [
+    "runbooks/kubernetes_oomkilled.md",
+    "runbooks/payment_webhook_backlog.md",
+    "architecture/zero_downtime_migrations.md"
+   ]
   }
  ]
 }

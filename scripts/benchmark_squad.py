@@ -37,6 +37,7 @@ from raglab import (
     OpenAICompatibleGenerator,
     SearchResult,
     verify_answer,
+    wilson_interval,
 )
 from raglab.prompting import DEFAULT_TEMPLATE, format_context
 
@@ -128,11 +129,6 @@ def score(
 
 
 def summarize(rows: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    root = str(Path(__file__).resolve().parents[1])
-    if root not in sys.path:
-        sys.path.insert(0, root)
-    from scripts.benchmark_language_model import wilson
-
     answerable = [row for row in rows if row["answerable"]]
     unanswerable = [row for row in rows if not row["answerable"]]
     groups = {
@@ -147,7 +143,11 @@ def summarize(rows: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
             groups[f"{name}: right answers rejected"] = right
             groups[f"{name}: unsupported answers caught"] = made_up
     return {
-        name: {"hits": sum(hits), "total": len(hits), "interval": wilson(sum(hits), len(hits))}
+        name: {
+            "hits": sum(hits),
+            "total": len(hits),
+            "interval": [round(end, 4) for end in wilson_interval(sum(hits), len(hits))],
+        }
         for name, hits in groups.items()
         if hits
     }

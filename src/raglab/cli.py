@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import asdict
 from pathlib import Path
 
 from raglab import __version__
 from raglab.cache import SemanticCache
+from raglab.diagnosis import diagnose
 from raglab.documents import load_directory
 from raglab.embedding_cache import CachedEmbedder
 from raglab.embeddings import Embedder, HashingEmbedder
-from raglab.evaluation import evaluate_retrieval, load_cases
+from raglab.evaluation import EvalCase, evaluate_retrieval, load_cases
 from raglab.generation import (
     ExtractiveGenerator,
     GenerationError,
@@ -44,6 +47,24 @@ from raglab.vectorstore import InMemoryVectorStore, VectorStore
 
 PREVIEW_LENGTH = 110
 WRITE_TOKEN_ENV = "RAGLAB_WRITE_TOKEN"
+REPORTED_SETTINGS = (
+    "generator",
+    "model",
+    "k",
+    "max_tokens",
+    "max_chars",
+    "overlap",
+    "markdown",
+    "retriever",
+    "embedder",
+    "embedding_model",
+    "dense_weight",
+    "rerank",
+    "reranker",
+    "mmr",
+    "expand_queries",
+    "sanitize",
+)
 EMBEDDER_NAMES = ("hashing", "sentence-transformers", "openai", "ollama")
 
 
@@ -124,12 +145,26 @@ def _add_ranking_options(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="strip invisible characters and block indirect prompt injection",
     )
+
+
+def _add_filter_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--filter",
         action="append",
         default=[],
         metavar="KEY=VALUE",
         help="restrict retrieval to chunks matching metadata key=value",
+    )
+
+
+def _add_generator_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--generator", choices=("extractive", "openai"), default="extractive")
+    parser.add_argument(
+        "--model", default="gpt-4o-mini", help="model name for the openai generator"
+    )
+    parser.add_argument("--base-url", default=None, help="base URL of an OpenAI compatible API")
+    parser.add_argument(
+        "--timeout", type=float, default=60.0, help="seconds to wait for the model, more on a CPU"
     )
 
 
@@ -148,15 +183,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_index_options(ask)
     _add_ranking_options(ask)
+    _add_filter_option(ask)
     ask.add_argument(
         "--max-tokens",
         type=int,
         default=None,
         help="pack retrieved chunks up to a maximum context token budget",
     )
-    ask.add_argument("--generator", choices=("extractive", "openai"), default="extractive")
-    ask.add_argument("--model", default="gpt-4o-mini", help="model name for the openai generator")
-    ask.add_argument("--base-url", default=None, help="base URL of an OpenAI compatible API")
+    _add_generator_options(ask)
     ask.add_argument(
         "--show-prompt", action="store_true", help="print the prompt sent to the model"
     )
@@ -176,6 +210,7 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("query")
     _add_index_options(search)
     _add_ranking_options(search)
+    _add_filter_option(search)
     search.set_defaults(handler=_run_search)
 
     evaluate = commands.add_parser("evaluate", help="compare retrievers on labeled questions")
@@ -194,15 +229,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     evaluate.set_defaults(handler=_run_evaluate)
 
+    diagnosis = commands.add_parser("diagnose", help="find which step loses each wrong answer")
+    _add_index_options(diagnosis)
+    _add_ranking_options(diagnosis)
+    _add_generator_options(diagnosis)
+    diagnosis.add_argument("--cases", required=True, help="JSON file with evaluation cases")
+    diagnosis.add_argument(
+        "--max-tokens", type=int, default=None, help="maximum context token budget"
+    )
+    diagnosis.add_argument("--json", default=None, help="also write every answer to this file")
+    diagnosis.set_defaults(handler=_run_diagnose)
+
     serve = commands.add_parser("serve", help="start HTTP API and interactive RAG inspector")
     _add_index_options(serve)
     _add_ranking_options(serve)
+    _add_filter_option(serve)
     serve.add_argument("--host", default="127.0.0.1", help="interface to bind")
     serve.add_argument("--port", type=int, default=8000, help="TCP port to bind")
     serve.add_argument("--max-tokens", type=int, default=260, help="maximum context token budget")
-    serve.add_argument("--generator", choices=("extractive", "openai"), default="extractive")
-    serve.add_argument("--model", default="gpt-4o-mini", help="model name for the openai generator")
-    serve.add_argument("--base-url", default=None, help="base URL of an OpenAI compatible API")
+    _add_generator_options(serve)
     serve.add_argument("--cache", action="store_true", help="enable semantic query caching")
     serve.add_argument(
         "--index-file",
@@ -243,7 +288,7 @@ def _parse_cli_filters(items: Sequence[str]) -> dict[str, str] | None:
 
 def _build_generator(args: argparse.Namespace) -> Generator:
     if args.generator == "openai":
-        return OpenAICompatibleGenerator(args.model, base_url=args.base_url)
+        return OpenAICompatibleGenerator(args.model, base_url=args.base_url, timeout=args.timeout)
     return ExtractiveGenerator()
 
 
@@ -419,6 +464,28 @@ def _run_evaluate(args: argparse.Namespace) -> int:
             f"{name:<10} {report.hit_rate:>9.2f} {report.mrr:>7.2f} "
             f"{report.ndcg:>7.2f} {report.recall:>7.2f}"
         )
+    return 0
+
+
+def _announced(cases: Sequence[EvalCase]) -> Iterator[EvalCase]:
+    for number, case in enumerate(cases, start=1):
+        print(f"{number}/{len(cases)} {case.question}", file=sys.stderr)
+        yield case
+
+
+def _run_diagnose(args: argparse.Namespace) -> int:
+    cases = load_cases(args.cases)
+    documents = _load_documents(args.data)
+    pipeline = _build_pipeline(args, args.retriever, documents, _build_generator(args))
+    report = diagnose(pipeline, _announced(cases))
+    print(report.summary())
+    if args.json:
+        settings = {name: getattr(args, name) for name in REPORTED_SETTINGS}
+        target = Path(args.json)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"settings": settings, "cases": [asdict(case) for case in report.cases]}
+        text = json.dumps(payload, indent=1, ensure_ascii=False) + "\n"
+        target.write_text(text, encoding="utf-8", newline="\n")
     return 0
 
 
