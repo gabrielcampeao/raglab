@@ -118,7 +118,7 @@ store = HNSWVectorStore.load("index/hnsw.json")
 
 | Method and path | Body | Returns |
 | --- | --- | --- |
-| `GET /healthz` | none | `{"status": "ok", "version": "1.0.0", "chunks": 36}` |
+| `GET /healthz` | none | `{"status": "ok", "version": "2.0.0", "chunks": 36}` |
 | `GET /` | none | The inspector page |
 | `POST /v1/search` | `{"query": "...", "k": 3, "filters": {"kind": "runbook"}}` | `{"results": [...]}` with ranked chunks |
 | `POST /v1/ask` | `{"question": "...", "k": 3, "filters": {...}}` | Answer, grounding report, trace and sources |

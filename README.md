@@ -3,7 +3,7 @@
   <h1>Raglab</h1>
   <p><strong>Answers questions from your own documents, cites the source of each sentence and checks the answer against it.<br/>Plain Python, nothing else to install.</strong></p>
   <p>
-    <a href="https://github.com/gabrielcampeao/raglab/releases/tag/v1.0.0"><img src="https://img.shields.io/badge/release-v1.0.0-0969da?style=flat" alt="Release v1.0.0" /></a>
+    <a href="https://github.com/gabrielcampeao/raglab/releases/tag/v2.0.0"><img src="https://img.shields.io/badge/release-v2.0.0-0969da?style=flat" alt="Release v2.0.0" /></a>
     <a href="https://github.com/gabrielcampeao/raglab/actions/workflows/ci.yml"><img src="https://github.com/gabrielcampeao/raglab/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status" /></a>
     <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.10%20to%203.13-0969da?style=flat" alt="Python 3.10 to 3.13" /></a>
     <a href="pyproject.toml"><img src="https://img.shields.io/badge/runtime%20dependencies-0-2da44e?style=flat" alt="Zero runtime dependencies" /></a>
